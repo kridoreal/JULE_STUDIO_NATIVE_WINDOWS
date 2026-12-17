@@ -72,6 +72,21 @@ jobs:
             if (Test-Path quiz-generator-test-output.txt) {
               Get-Content quiz-generator-test-output.txt
             }
+            & build\Release\CredentialStoreTests.exe -v2 -o credential-store-test-output.txt,txt
+            Write-Host "CredentialStoreTests exit code: $LASTEXITCODE"
+            if (Test-Path credential-store-test-output.txt) {
+              Get-Content credential-store-test-output.txt
+            }
+            & build\Release\HostedApiConfigurationTests.exe -v2 -o hosted-api-configuration-test-output.txt,txt
+            Write-Host "HostedApiConfigurationTests exit code: $LASTEXITCODE"
+            if (Test-Path hosted-api-configuration-test-output.txt) {
+              Get-Content hosted-api-configuration-test-output.txt
+            }
+            & build\Release\HostedCloudClientTests.exe -v2 -o hosted-cloud-client-test-output.txt,txt
+            Write-Host "HostedCloudClientTests exit code: $LASTEXITCODE"
+            if (Test-Path hosted-cloud-client-test-output.txt) {
+              Get-Content hosted-cloud-client-test-output.txt
+            }
             & build\Release\SiapaEngineTests.exe -v2 -o siapa-test-output.txt,txt
             Write-Host "SiapaEngineTests exit code: $LASTEXITCODE"
             if (Test-Path siapa-test-output.txt) {
