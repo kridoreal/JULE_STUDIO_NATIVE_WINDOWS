@@ -735,7 +735,7 @@ void LocalCompatibilityServer::dispatch(
         }
         respondJson(socket, 200, {
             {"success", true},
-            {"players", QVariantList{}},
+            {"players", throwablesEngine_->activePlayers()},
             {"customPositions", throwablesEngine_->customPositions()}
         }, headOnly);
         return;
@@ -1994,6 +1994,10 @@ void LocalCompatibilityServer::serveChatSimulation(
         chatMessages_.remove(0);
     }
     chatMessages_.push_back(item);
+    if (throwablesEngine_) {
+        throwablesEngine_->observePlayer(
+            platform, username, username, authorName, eventType);
+    }
     if (eventType == "chat" && siapaEngine_ && siapaEngine_->isActive()) {
         gameProcessed = true;
         const QString command = message.trimmed().toLower();

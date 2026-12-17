@@ -370,11 +370,22 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
         requestFor(server.port(), "POST", "/api/throwables/positions",
             R"({"platform":"tiktok","platformUserId":"test_tiktok_viewer","xPct":31,"yPct":42})"));
     QVERIFY(savedPosition.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray simulatedPlayer = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"tiktok","authorName":"viewer","message":"hello"})"));
+    QVERIFY(simulatedPlayer.startsWith("HTTP/1.1 200 OK"));
     const QByteArray players = sendRequest(
         server.port(), requestFor(server.port(), "GET", "/api/throwables/players"));
     QVERIFY(players.startsWith("HTTP/1.1 200 OK"));
-    QCOMPARE(QJsonDocument::fromJson(responseBody(players)).object()
-        .value("customPositions").toObject().size(), 1);
+    const QJsonObject playersPayload =
+        QJsonDocument::fromJson(responseBody(players)).object();
+    QCOMPARE(playersPayload.value("customPositions").toObject().size(), 1);
+    QCOMPARE(playersPayload.value("players").toArray().size(), 1);
+    QCOMPARE(playersPayload.value("players").toArray().first().toObject()
+        .value("key").toString(), QString("tiktok:viewer"));
+    QCOMPARE(playersPayload.value("players").toArray().first().toObject()
+        .value("source").toString(), QString("simulation"));
     const QByteArray testThrow = sendRequest(
         server.port(),
         requestFor(server.port(), "POST", "/api/throwables/test",

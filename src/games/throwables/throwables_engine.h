@@ -32,6 +32,7 @@ public:
                                 bool includeTests = true) const;
     QVariantMap historyStats() const;
     QVariantMap customPositions() const;
+    QVariantList activePlayers(int limit = 150) const;
     QVariantMap settings() const;
     QString storageError() const;
 
@@ -43,6 +44,9 @@ public:
     ThrowablesResult triggerTestThrow(const QVariantMap &input);
     ThrowablesResult savePlayerPosition(const QVariantMap &input);
     ThrowablesResult removePlayerPosition(const QVariantMap &input);
+    QVariantMap observePlayer(const QString &platform, const QString &platformUserId,
+                              const QString &username, const QString &displayName,
+                              const QString &sourceEvent);
 
 signals:
     void stateChanged();
@@ -71,6 +75,7 @@ private:
     QVariantList items_;
     QVariantList history_;
     QVariantMap positions_;
+    QHash<QString, QVariantMap> activePlayers_;
     QVariantMap settings_;
     QVector<QVariantMap> queue_;
     QHash<QString, QVariantMap> activeEvents_;

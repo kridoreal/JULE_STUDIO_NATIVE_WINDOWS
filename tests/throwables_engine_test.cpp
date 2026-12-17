@@ -18,6 +18,7 @@ private slots:
     void settingsChangesPersistAndRejectInvalidValues();
     void emptyCatalogReseedsDefaultsAndPreservesSettings();
     void testThrowDispatchesOverlayCompatibleEvent();
+    void tracksSimulatedPlayersByPlatformIdentity();
     void playerPositionsPersistClampAndDelete();
     void testThrowQueueHonorsCapacityAndConcurrency();
     void upgradesVersionOneStoreWithoutDroppingSettings();
@@ -227,6 +228,30 @@ void ThrowablesEngineTest::playerPositionsPersistClampAndDelete()
     QVERIFY(removed.success);
     QCOMPARE(removed.value.value("removed").toBool(), true);
     QVERIFY(restored.customPositions().isEmpty());
+}
+
+void ThrowablesEngineTest::tracksSimulatedPlayersByPlatformIdentity()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::games::ThrowablesEngine engine(directory.filePath("throwables.json"));
+    const QVariantMap first = engine.observePlayer(
+        "tt", "Viewer-1", "viewer", "Viewer One", "chat");
+    QVERIFY(!first.isEmpty());
+    QTest::qWait(2);
+    const QVariantMap updated = engine.observePlayer(
+        "tiktok", "viewer-1", "viewer_new", "Viewer Updated", "gift");
+    QCOMPARE(updated.value("key").toString(), QString("tiktok:viewer-1"));
+    QCOMPARE(updated.value("firstSeenAt"), first.value("firstSeenAt"));
+    QVERIFY(updated.value("lastSeenAt").toLongLong() >
+            first.value("lastSeenAt").toLongLong());
+    QCOMPARE(updated.value("lastEvent").toString(), QString("gift"));
+    QCOMPARE(updated.value("source").toString(), QString("simulation"));
+    QCOMPARE(engine.activePlayers().size(), 1);
+    QCOMPARE(engine.activePlayers().first().toMap().value("username").toString(),
+             QString("viewer_new"));
+    QVERIFY(engine.observePlayer(
+        "twitch", "external-1", "external", "External", "chat").isEmpty());
 }
 
 void ThrowablesEngineTest::testThrowQueueHonorsCapacityAndConcurrency()

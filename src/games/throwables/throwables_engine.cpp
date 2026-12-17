@@ -25,6 +25,7 @@ constexpr qint64 kMaximumStoreBytes = 1024 * 1024;
 constexpr qsizetype kMaximumHistoryEntries = 2000;
 constexpr int kMaximumHistoryPageSize = 200;
 constexpr int kMaximumCustomPositions = 500;
+constexpr int kMaximumActivePlayers = 500;
 
 struct PositionSlot
 {
@@ -239,7 +240,7 @@ QVariantMap ThrowablesEngine::publicState() const
         {"storageAvailable", storageError_.isEmpty()},
         {"storageError", storageError_},
         {"stats", historyStats()},
-        {"activePlayers", QVariantList{}},
+        {"activePlayers", activePlayers()},
         {"customPositions", positions_},
         {"recentDispatches", QVariantList{}},
         {"options", QVariantMap{
@@ -371,6 +372,83 @@ QString ThrowablesEngine::storageError() const
 QVariantMap ThrowablesEngine::customPositions() const
 {
     return positions_;
+}
+
+QVariantList ThrowablesEngine::activePlayers(int limit) const
+{
+    QVector<QVariantMap> sorted;
+    sorted.reserve(activePlayers_.size());
+    for (const QVariantMap &player : activePlayers_) {
+        sorted.push_back(player);
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const QVariantMap &left,
+                                               const QVariantMap &right) {
+        return left.value("lastSeenAt").toLongLong() >
+            right.value("lastSeenAt").toLongLong();
+    });
+    QVariantList result;
+    const int count = std::min(std::clamp(limit, 1, kMaximumActivePlayers),
+                               static_cast<int>(sorted.size()));
+    result.reserve(count);
+    for (int index = 0; index < count; ++index) {
+        result.push_back(sorted.at(index));
+    }
+    return result;
+}
+
+QVariantMap ThrowablesEngine::observePlayer(
+    const QString &rawPlatform, const QString &rawPlatformUserId,
+    const QString &rawUsername, const QString &rawDisplayName,
+    const QString &sourceEvent)
+{
+    const QString platform = normalizedPlatform(rawPlatform);
+    QString platformUserId = rawPlatformUserId.trimmed();
+    QString username = rawUsername.trimmed();
+    QString displayName = rawDisplayName.trimmed();
+    while (username.startsWith(QLatin1Char('@'))) username.remove(0, 1);
+    while (displayName.startsWith(QLatin1Char('@'))) displayName.remove(0, 1);
+    static const QRegularExpression controls(QStringLiteral("[\\x00-\\x1F\\x7F]"));
+    if (platform.isEmpty() || platformUserId.isEmpty() ||
+        platformUserId.size() > 128 || username.isEmpty() ||
+        username.size() > 128 || displayName.size() > 128 ||
+        controls.match(platformUserId).hasMatch() ||
+        controls.match(username).hasMatch() ||
+        controls.match(displayName).hasMatch()) {
+        return {};
+    }
+
+    username = username.left(128);
+    displayName = displayName.isEmpty() ? username : displayName.left(128);
+    const QString key = playerKey(platform, platformUserId);
+    const QVariantMap existing = activePlayers_.value(key);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const QVariantMap player = {
+        {"key", key},
+        {"platform", platform},
+        {"platformUserId", platformUserId},
+        {"username", username},
+        {"displayName", displayName},
+        {"avatarUrl", QVariant()},
+        {"firstSeenAt", existing.value("firstSeenAt", now)},
+        {"lastSeenAt", now},
+        {"lastEvent", sourceEvent.trimmed().left(32).isEmpty()
+                          ? QStringLiteral("chat")
+                          : sourceEvent.trimmed().left(32)},
+        {"source", "simulation"}
+    };
+    activePlayers_.insert(key, player);
+    if (activePlayers_.size() > kMaximumActivePlayers) {
+        auto oldest = activePlayers_.cbegin();
+        for (auto it = activePlayers_.cbegin(); it != activePlayers_.cend(); ++it) {
+            if (it.value().value("lastSeenAt").toLongLong() <
+                oldest.value().value("lastSeenAt").toLongLong()) {
+                oldest = it;
+            }
+        }
+        activePlayers_.remove(oldest.key());
+    }
+    emit stateChanged();
+    return player;
 }
 
 QVariantMap ThrowablesEngine::resolvePlayerCoordinates(
