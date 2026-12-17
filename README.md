@@ -1,10 +1,10 @@
 # JULE STUDIO Native Windows
 
-Proyek native C++20/Qt untuk migrasi JULE STUDIO **3.2.2**. Direktori ini berisi fondasi aplikasi desktop Qt dan aset OBS yang dipertahankan dari sumber. Ini belum merupakan port fitur penuh dan belum menggantikan aplikasi 3.2.2 yang sedang digunakan.
+Native Windows **v0.0.1** berbasis C++20/Qt untuk migrasi JULE STUDIO dengan baseline sumber **3.2.2**. Direktori ini berisi fondasi aplikasi desktop Qt dan aset OBS yang dipertahankan dari sumber. Ini belum merupakan port fitur penuh dan belum menggantikan aplikasi 3.2.2 yang sedang digunakan.
 
 ## Status implementasi
 
-- **Sudah ada:** executable Qt Widgets dengan penguncian single-instance dan system tray (jendela dapat disembunyikan tanpa menghentikan server), navigasi native, identitas versi 3.2.2, direktori data pengguna, pengaturan non-rahasia dengan schema berversi/atomic save, game Labirin lokal dengan riwayat/leaderboard lokal atomik, serta compatibility server loopback untuk aset overlay, health, subset API konfigurasi aman, API Labirin, simulasi event chat/gift/member/follow, dan SSE.
+- **Sudah ada:** executable Qt Widgets dengan penguncian single-instance dan system tray (jendela dapat disembunyikan tanpa menghentikan server), navigasi native, identitas versi native 0.0.1, direktori data pengguna, pengaturan non-rahasia dengan schema berversi/atomic save, game Labirin lokal dengan riwayat/leaderboard lokal atomik, serta compatibility server loopback untuk aset overlay, health, subset API konfigurasi aman, API Labirin, simulasi event chat/gift/member/follow, dan SSE.
 - **Dipertahankan:** 78 file OBS Browser Source di `resources/overlay/`.
 - **Belum ada:** WebSocket, backend/runtime umum, platform connectors, autentikasi/cloud, sinkronisasi riwayat dan reward points, audio/TTS runtime, game lain, dan port dashboard lengkap.
 - **Jangan uninstall atau menghapus instalasi lama.** Belum ada migrasi data yang dijalankan.

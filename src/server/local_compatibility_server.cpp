@@ -21,6 +21,10 @@
 #include <limits>
 #include <utility>
 
+#ifndef JULE_APP_VERSION
+#define JULE_APP_VERSION "0.0.1"
+#endif
+
 namespace jule {
 namespace {
 
@@ -480,7 +484,7 @@ void LocalCompatibilityServer::dispatch(
     if (path == "/api/health") {
         respondJson(socket, 503, {
             {"status", "degraded"},
-            {"version", "3.2.2"},
+            {"version", JULE_APP_VERSION},
             {"persistentDataService", QVariantMap{{"state", "unavailable"}}},
             {"botRunning", false},
             {"nativeRuntime", true}

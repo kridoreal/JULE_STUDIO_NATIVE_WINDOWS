@@ -8,6 +8,7 @@ Dokumen ini menjadi rencana kerja untuk implementasi bertahap. Baseline yang dik
 
 ### Status implementasi native saat ini
 
+- Versi native yang disiapkan untuk rilis awal adalah `0.0.1`; baseline fitur proyek sumber tetap `3.2.2`.
 - Shell Qt Widgets dengan penguncian single-instance dan system tray, pengaturan lokal non-rahasia, dan vertical slice game Labirin sudah ditulis.
 - Hasil game Labirin disimpan atomik ke file lokal berversi; leaderboard/statistik runtime memanfaatkan riwayat tersebut. Ini bukan pengganti repository cloud atau integrasi reward points.
 - Compatibility server awal memakai `QTcpServer` untuk aset overlay, health degraded, subset API konfigurasi, API Labirin/leaderboard/statistik lokal, simulasi chat/gift/member/follow dan recent messages, serta SSE state/chat. `/api/bot/simulate-chat` hanya menerbitkan overlay event; command router belum dipindahkan. API key Gemini/Deepgram/TikTok menggunakan Windows Credential Manager dan tidak disimpan di JSON; konektor platform dan event live asli belum ada. Ini belum mencakup WebSocket atau seluruh kontrak Express lama.

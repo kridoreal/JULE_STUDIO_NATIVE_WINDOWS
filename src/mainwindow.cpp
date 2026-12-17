@@ -77,7 +77,8 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     pages_ = new QStackedWidget(root);
     pages_->addWidget(createPage(
         tr("JULE STUDIO"),
-        tr("Fondasi aplikasi desktop native Windows — baseline 3.2.2."),
+        tr("Native Windows v%1 — port bertahap dari baseline 3.2.2.")
+            .arg(QCoreApplication::applicationVersion()),
         {
             tr("Shell Qt Widgets aktif; fitur runtime belum dipindahkan."),
             tr("Data aplikasi: %1").arg(appDataDirectory_),

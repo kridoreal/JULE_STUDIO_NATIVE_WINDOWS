@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(JuleStudioNative VERSION 3.2.2 LANGUAGES CXX)
+project(JuleStudioNative VERSION 0.0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,9 +43,7 @@ target_link_libraries(JuleStudioNative PRIVATE Qt6::Network Qt6::Widgets)
 if(WIN32)
     target_link_libraries(JuleStudioNative PRIVATE Advapi32)
 endif()
-target_compile_definitions(JuleStudioNative PRIVATE
-    JULE_APP_VERSION=\"${PROJECT_VERSION}\"
-)
+add_compile_definitions(JULE_APP_VERSION=\"${PROJECT_VERSION}\")
 
 add_custom_command(TARGET JuleStudioNative POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory

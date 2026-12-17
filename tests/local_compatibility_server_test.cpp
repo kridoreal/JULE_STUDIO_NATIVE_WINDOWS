@@ -129,6 +129,7 @@ void LocalCompatibilityServerTest::servesHealthAndOverlayAssets()
     const QJsonObject healthPayload =
         QJsonDocument::fromJson(responseBody(health)).object();
     QCOMPARE(healthPayload.value("status").toString(), QString("degraded"));
+    QCOMPARE(healthPayload.value("version").toString(), QString("0.0.1"));
     QCOMPARE(
         healthPayload.value("persistentDataService").toObject()
             .value("state").toString(),
