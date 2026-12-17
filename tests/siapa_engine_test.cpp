@@ -54,6 +54,9 @@ void SiapaEngineTest::runsFinalRoundAndStopsCleanly()
     jule::games::SiapaEngine engine;
     QSignalSpy rewards(&engine, &jule::games::SiapaEngine::pointReward);
     QVERIFY(rewards.isValid());
+    QSignalSpy rewardBatches(
+        &engine, &jule::games::SiapaEngine::pointRewardsBatch);
+    QVERIFY(rewardBatches.isValid());
     engine.setHistoryStore(&historyStore);
     QVERIFY(engine.startLobby("Streamer", 10).success);
     QVERIFY(engine.join("Alice", "tiktok", "tt-alice").success);
@@ -96,16 +99,18 @@ void SiapaEngineTest::runsFinalRoundAndStopsCleanly()
 
     QVERIFY(engine.stop().success);
     QCOMPARE(engine.status(), QString("idle"));
-    QCOMPARE(rewards.size(), 4);
+    QCOMPARE(rewardBatches.size(), 1);
+    const QVariantList batch =
+        rewardBatches.first().first().toList();
+    QCOMPARE(batch.size(), 2);
     bool sawAliceResult = false;
     bool sawBobResult = false;
-    for (qsizetype index = 2; index < rewards.size(); ++index) {
-        const QVariantMap reward = rewards.at(index).first().toMap();
+    for (const QVariant &entry : batch) {
+        const QVariantMap reward = entry.toMap();
         const QVariantMap identity = reward.value("identity").toMap();
         QVERIFY(reward.value("points").toInt() > 0);
         const QString key = reward.value("idempotencyKey").toString();
-        QVERIFY(key.startsWith("siapa_result_") ||
-                key.startsWith("siapa_stop_"));
+        QVERIFY(key.startsWith("siapa_result_"));
         sawAliceResult = sawAliceResult ||
             identity.value("platformUserId").toString() == "tt-alice";
         sawBobResult = sawBobResult ||

@@ -202,9 +202,7 @@ SiapaResult SiapaEngine::stop(const QString &stoppedBy)
         : stoppedBy.trimmed();
     if (status_ != "lobby" && !players_.isEmpty()) {
         persistResult(false);
-        for (Player &player : players_) {
-            emitPointReward(player, QStringLiteral("stop"));
-        }
+        emitPointRewardsBatch(QStringLiteral("stop"));
     }
     clearGame();
     publish();
@@ -573,9 +571,7 @@ void SiapaEngine::finishGame()
         }
     }
 
-    for (Player &player : players_) {
-        emitPointReward(player, QStringLiteral("result"));
-    }
+    emitPointRewardsBatch(QStringLiteral("result"));
     persistResult(true);
     status_ = QStringLiteral("winner");
     phaseCountdown_ = kWinnerSeconds;
@@ -588,42 +584,6 @@ void SiapaEngine::persistResult(bool completed)
 {
     if (!historyStore_ || sessionId_.isEmpty() || players_.isEmpty()) {
         return;
-    }
-
-    void SiapaEngine::emitPointReward(Player &player, const QString &stage)
-    {
-        const int points = player.points - player.cloudPointsAwarded;
-        if (points <= 0) {
-            return;
-        }
-
-        player.cloudPointsAwarded = player.points;
-        QString description;
-        if (stage == QStringLiteral("join")) {
-            description = QStringLiteral("Partisipasi SIAPA (pendaftaran)");
-        } else if (player.rank == 1) {
-            description = QStringLiteral("Juara 1 SIAPA (+%1 poin)").arg(points);
-        } else if (player.rank == 2) {
-            description = QStringLiteral("Runner Up SIAPA (+%1 poin)").arg(points);
-        } else if (player.rank == 3) {
-            description = QStringLiteral("Top 3 SIAPA (+%1 poin)").arg(points);
-        } else {
-            description = QStringLiteral("Partisipasi SIAPA (+%1 poin)").arg(points);
-        }
-        const QString eventId = QStringLiteral("siapa_%1_%2_%3")
-            .arg(stage, sessionId_, player.username);
-        emit pointReward({
-            {"identity", QVariantMap{
-                {"platform", player.platform},
-                {"platformUserId", player.platformUserId},
-                {"username", player.username},
-                {"displayName", player.username}
-            }},
-            {"points", points},
-            {"reason", description},
-            {"eventId", eventId},
-            {"idempotencyKey", eventId}
-        });
     }
 
     QVariantList resultPlayers;
@@ -640,6 +600,71 @@ void SiapaEngine::persistResult(bool completed)
         leaderboard_ = historyStore_->leaderboard(10);
     } catch (const std::exception &error) {
         emit historyError(QString::fromLocal8Bit(error.what()));
+    }
+}
+
+QVariantMap SiapaEngine::makePointReward(
+    Player &player,
+    const QString &stage)
+{
+    const int points = player.points - player.cloudPointsAwarded;
+    if (points <= 0) {
+        return {};
+    }
+
+    player.cloudPointsAwarded = player.points;
+    QString description;
+    if (stage == QStringLiteral("join")) {
+        description = QStringLiteral("Partisipasi SIAPA (pendaftaran)");
+    } else if (player.rank == 1) {
+        description = QStringLiteral("Juara 1 SIAPA (+%1 poin)").arg(points);
+    } else if (player.rank == 2) {
+        description = QStringLiteral("Runner Up SIAPA (+%1 poin)").arg(points);
+    } else if (player.rank == 3) {
+        description = QStringLiteral("Top 3 SIAPA (+%1 poin)").arg(points);
+    } else {
+        description = QStringLiteral("Partisipasi SIAPA (+%1 poin)").arg(points);
+    }
+    const QString eventId = QStringLiteral("siapa_%1_%2_%3")
+        .arg(stage, sessionId_, player.username);
+    return {
+        {"identity", QVariantMap{
+            {"platform", player.platform},
+            {"platformUserId", player.platformUserId},
+            {"username", player.username},
+            {"displayName", player.username}
+        }},
+        {"points", points},
+        {"reason", description},
+        {"eventId", eventId},
+        {"idempotencyKey", eventId}
+    };
+}
+
+void SiapaEngine::emitPointReward(Player &player, const QString &stage)
+{
+    const QVariantMap reward = makePointReward(player, stage);
+    if (!reward.isEmpty()) {
+        emit pointReward(reward);
+    }
+}
+
+void SiapaEngine::emitPointRewardsBatch(const QString &stage)
+{
+    QVariantList batch;
+    for (Player &player : players_) {
+        const QVariantMap reward = makePointReward(player, stage);
+        if (reward.isEmpty()) {
+            continue;
+        }
+        batch.push_back(reward);
+        if (batch.size() == 50) {
+            emit pointRewardsBatch(batch);
+            batch.clear();
+        }
+    }
+    if (!batch.isEmpty()) {
+        emit pointRewardsBatch(batch);
     }
 }
 

@@ -222,6 +222,8 @@ void LocalCompatibilityServer::setSiapaEngine(games::SiapaEngine *siapaEngine)
                    this, &LocalCompatibilityServer::publishOverlayState);
         disconnect(siapaEngine_, &games::SiapaEngine::pointReward,
                    this, &LocalCompatibilityServer::applySiapaPointReward);
+        disconnect(siapaEngine_, &games::SiapaEngine::pointRewardsBatch,
+                   this, &LocalCompatibilityServer::applySiapaPointRewardsBatch);
     }
     siapaEngine_ = siapaEngine;
     if (siapaEngine_) {
@@ -229,6 +231,8 @@ void LocalCompatibilityServer::setSiapaEngine(games::SiapaEngine *siapaEngine)
                 this, &LocalCompatibilityServer::publishOverlayState);
         connect(siapaEngine_, &games::SiapaEngine::pointReward,
                 this, &LocalCompatibilityServer::applySiapaPointReward);
+        connect(siapaEngine_, &games::SiapaEngine::pointRewardsBatch,
+                this, &LocalCompatibilityServer::applySiapaPointRewardsBatch);
     }
 }
 
@@ -1135,6 +1139,69 @@ void LocalCompatibilityServer::serveStaticFile(
     }
     const QByteArray contents = file.readAll();
     respond(socket, 200, contentTypeForPath(canonicalFile), contents, request.method == "HEAD");
+}
+
+void LocalCompatibilityServer::applySiapaPointRewardsBatch(
+    const QVariantList &rewards)
+{
+    if (!hostedCloudClient_ || rewards.isEmpty() || rewards.size() > 50) {
+        qWarning().noquote()
+            << "Siapa points batch not sent: cloud client unavailable or invalid batch size.";
+        return;
+    }
+
+    QVariantList transactions;
+    transactions.reserve(rewards.size());
+    for (const QVariant &entry : rewards) {
+        const QVariantMap reward = entry.toMap();
+        const QVariantMap identity = reward.value("identity").toMap();
+        const QString eventId = reward.value("eventId").toString().trimmed();
+        bool pointsOk = false;
+        const qlonglong points = reward.value("points").toLongLong(&pointsOk);
+        if (!pointsOk || points <= 0 || points > 1000000000 ||
+            identity.value("platform").toString().isEmpty() ||
+            identity.value("platformUserId").toString().isEmpty() ||
+            identity.value("username").toString().isEmpty() ||
+            eventId.isEmpty() || eventId.size() > 200) {
+            qWarning().noquote()
+                << "Siapa points batch rejected: invalid reward payload.";
+            return;
+        }
+
+        QVariantMap transaction = identity;
+        transaction.insert("amount", points);
+        transaction.insert("source", "siapa");
+        transaction.insert("description", reward.value("reason").toString());
+        transaction.insert("eventId", eventId);
+        transaction.insert(
+            "idempotencyKey",
+            reward.value("idempotencyKey", eventId));
+        transactions.push_back(transaction);
+    }
+
+    hostedCloudClient_->applyPointsBatch(
+        transactions,
+        [](bool requestSucceeded,
+           QVariantMap result,
+           QString errorMessage) {
+            if (requestSucceeded) {
+                const QVariantList results =
+                    result.value("results").toList();
+                for (const QVariant &entry : results) {
+                    const QVariantMap transaction = entry.toMap();
+                    if (!transaction.value("success").toBool() &&
+                        !transaction.value("duplicate").toBool()) {
+                        qWarning().noquote()
+                            << QStringLiteral("Siapa batch points transaction failed: %1")
+                                   .arg(transaction.value("reason").toString());
+                    }
+                }
+                return;
+            }
+            qWarning().noquote()
+                << "Siapa points batch request failed:"
+                << errorMessage;
+        });
 }
 
 void LocalCompatibilityServer::serveLabirinAction(

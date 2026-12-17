@@ -49,6 +49,7 @@ signals:
     void stateChanged();
     void historyError(const QString &message);
     void pointReward(const QVariantMap &reward);
+    void pointRewardsBatch(const QVariantList &rewards);
 
 private slots:
     void tick();
@@ -82,7 +83,9 @@ private:
     void startCooldown();
     void finishGame();
     void persistResult(bool completed);
+    QVariantMap makePointReward(Player &player, const QString &stage);
     void emitPointReward(Player &player, const QString &stage);
+    void emitPointRewardsBatch(const QString &stage);
     void clearGame();
     void publish();
     QVector<Round> makeSchedule(int totalPlayers) const;
