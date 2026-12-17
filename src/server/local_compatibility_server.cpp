@@ -697,6 +697,31 @@ void LocalCompatibilityServer::dispatch(
         }, headOnly);
         return;
     }
+    if (path == "/api/throwables/history") {
+        if (!throwablesEngine_) {
+            reject(socket, 503, "throwables_unavailable");
+            return;
+        }
+        const QUrlQuery query(url);
+        const QString limitValue = query.queryItemValue("limit");
+        bool validLimit = false;
+        const int requestedLimit = limitValue.toInt(&validLimit);
+        const int parsedLimit = limitValue.isEmpty() || !validLimit ? 50 : requestedLimit;
+        const QString includeTestsValue = query.queryItemValue("includeTests");
+        const bool includeTests = includeTestsValue != "false" && includeTestsValue != "0";
+        const QVariantList history = throwablesEngine_->historyEntries(
+            std::clamp(parsedLimit, 1, 200),
+            query.queryItemValue("platform"),
+            query.queryItemValue("itemId"),
+            query.queryItemValue("search"),
+            includeTests);
+        respondJson(socket, 200, {
+            {"success", true},
+            {"history", history},
+            {"stats", throwablesEngine_->historyStats()}
+        }, headOnly);
+        return;
+    }
     if (path == "/api/throwables/stream") {
         if (!throwablesEngine_) {
             reject(socket, 503, "throwables_unavailable");

@@ -373,6 +373,19 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
         responseBody(testThrow)).object();
     QCOMPARE(testPayload.value("event").toObject()
         .value("isTest").toBool(), true);
+    const QByteArray history = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET",
+            "/api/throwables/history?platform=youtube&itemId=sandal&search=viewer"));
+    QVERIFY(history.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(history)).object()
+        .value("history").toArray().size(), 1);
+    const QByteArray withoutTests = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET",
+            "/api/throwables/history?includeTests=false"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(withoutTests)).object()
+        .value("history").toArray().size(), 0);
     streamTimer.restart();
     while (!streamData.contains("event: throwable\n") &&
            streamTimer.elapsed() < 2000) {

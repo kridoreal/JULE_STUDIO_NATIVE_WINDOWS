@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -18,6 +19,7 @@ private slots:
     void emptyCatalogReseedsDefaultsAndPreservesSettings();
     void testThrowDispatchesOverlayCompatibleEvent();
     void testThrowQueueHonorsCapacityAndConcurrency();
+    void upgradesVersionOneStoreWithoutDroppingSettings();
     void malformedStoreIsPreservedAndBlocksMutation();
 };
 
@@ -156,12 +158,20 @@ void ThrowablesEngineTest::testThrowDispatchesOverlayCompatibleEvent()
     QCOMPARE(event.value("sender").toMap().value("username").toString(),
              QString("sender1"));
     QCOMPARE(dispatched.size(), 1);
+    QCOMPARE(engine.historyEntries().size(), 1);
+    QCOMPARE(engine.historyEntries(50, "youtube", "", "sender").size(), 1);
+    QVERIFY(engine.historyEntries(50, {}, {}, {}, false).isEmpty());
     QCOMPARE(engine.publicState().value("queue").toMap()
         .value("processedCount").toInt(), 1);
+    QCOMPARE(engine.historyStats().value("totalThrows").toInt(), 0);
 
     const auto invalid = engine.triggerTestThrow({{"itemId", "missing"}});
     QVERIFY(!invalid.success);
     QCOMPARE(dispatched.size(), 1);
+    jule::games::ThrowablesEngine restored(directory.filePath("throwables.json"));
+    QCOMPARE(restored.historyEntries().size(), 1);
+    QCOMPARE(restored.historyEntries().first().toMap()
+        .value("itemId").toString(), QString("sandal"));
 }
 
 void ThrowablesEngineTest::testThrowQueueHonorsCapacityAndConcurrency()
@@ -199,6 +209,40 @@ void ThrowablesEngineTest::testThrowQueueHonorsCapacityAndConcurrency()
     QCOMPARE(advancedQueue.value("processedCount").toInt(), 2);
     QCOMPARE(advancedQueue.value("activeCount").toInt(), 1);
     QCOMPARE(advancedQueue.value("queuedCount").toInt(), 9);
+}
+
+void ThrowablesEngineTest::upgradesVersionOneStoreWithoutDroppingSettings()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString filePath = directory.filePath("throwables.json");
+    {
+        jule::games::ThrowablesEngine initial(filePath);
+        QVERIFY(initial.saveSettings({{"enabled", false}}).success);
+    }
+
+    QFile file(filePath);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    root.remove("history");
+    root.insert("version", 1);
+    const QByteArray versionOneStore = QJsonDocument(root).toJson();
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write(versionOneStore), qint64(versionOneStore.size()));
+    file.close();
+
+    {
+        jule::games::ThrowablesEngine upgraded(filePath);
+        QVERIFY2(upgraded.storageError().isEmpty(), qPrintable(upgraded.storageError()));
+        QCOMPARE(upgraded.settings().value("enabled").toBool(), false);
+        QVERIFY(upgraded.saveSettings({{"volume", 0.4}}).success);
+    }
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    root = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(root.value("version").toInt(), 2);
+    QVERIFY(root.value("history").isArray());
+    QCOMPARE(root.value("history").toArray().size(), 0);
 }
 
 void ThrowablesEngineTest::malformedStoreIsPreservedAndBlocksMutation()

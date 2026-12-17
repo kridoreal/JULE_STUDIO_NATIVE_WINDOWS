@@ -602,6 +602,11 @@ QWidget *MainWindow::createThrowablesPage()
     editorColumn->addWidget(throwablesSettingsEditor_);
     auto *saveSettings = new QPushButton(tr("Simpan pengaturan"), page);
     editorColumn->addWidget(saveSettings, 0, Qt::AlignLeft);
+    editorColumn->addWidget(new QLabel(tr("Riwayat lemparan lokal"), page));
+    throwablesHistory_ = new QPlainTextEdit(page);
+    throwablesHistory_->setReadOnly(true);
+    throwablesHistory_->setMaximumHeight(150);
+    editorColumn->addWidget(throwablesHistory_);
     editors->addLayout(editorColumn, 1);
     layout->addLayout(editors, 1);
 
@@ -1143,7 +1148,7 @@ void MainWindow::refreshMediaSharePage()
 void MainWindow::refreshThrowablesPage()
 {
     if (!throwablesStatus_ || !throwablesItems_ ||
-        !throwablesEditor_ || !throwablesSettingsEditor_) {
+        !throwablesEditor_ || !throwablesSettingsEditor_ || !throwablesHistory_) {
         return;
     }
     const QString selectedId = throwablesItems_->currentItem()
@@ -1175,6 +1180,23 @@ void MainWindow::refreshThrowablesPage()
     throwablesSettingsEditor_->setPlainText(QString::fromUtf8(
         QJsonDocument(QJsonObject::fromVariantMap(throwablesEngine_.settings()))
             .toJson(QJsonDocument::Indented)));
+    QStringList historyRows;
+    const QVariantList history = throwablesEngine_.historyEntries(50);
+    for (const QVariant &entry : history) {
+        const QVariantMap row = entry.toMap();
+        historyRows.push_back(
+            tr("%1 @%2 → @%3 · %4 %5 · %6")
+                .arg(row.value("createdAt").toString(),
+                     row.value("senderUsername").toString(),
+                     row.value("targetUsername").toString(),
+                     row.value("itemIcon").toString(),
+                     row.value("itemName").toString(),
+                     row.value("status").toString()));
+    }
+    throwablesHistory_->setPlainText(
+        historyRows.isEmpty()
+            ? tr("Belum ada riwayat.")
+            : historyRows.join(QLatin1Char('\n')));
 }
 
 void MainWindow::refreshLabirinGame()

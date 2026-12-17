@@ -22,6 +22,8 @@ namespace jule::games {
 namespace {
 
 constexpr qint64 kMaximumStoreBytes = 1024 * 1024;
+constexpr qsizetype kMaximumHistoryEntries = 2000;
+constexpr int kMaximumHistoryPageSize = 200;
 const QStringList kThrowAnimations = {
     "arc", "arc-heavy", "spin-fast", "lob-soft", "fast-line",
     "wobble", "flop-spin", "float-grace", "sky-strike"
@@ -117,6 +119,38 @@ bool safeInteger(const QVariant &value, int minimum, int maximum, int &result)
     return true;
 }
 
+bool validateHistoryRow(const QVariantMap &row, QString &reason)
+{
+    const QStringList requiredTextFields = {
+        "id", "senderPlatform", "senderPlatformUserId", "senderUsername",
+        "senderDisplayName", "targetPlatform", "targetPlatformUserId",
+        "targetUsername", "targetDisplayName", "itemId", "itemName",
+        "status", "createdAt"
+    };
+    for (const QString &field : requiredTextFields) {
+        if (row.value(field).toString().trimmed().isEmpty()) {
+            reason = QStringLiteral("invalid_history_%1").arg(field);
+            return false;
+        }
+    }
+    const QStringList platforms = {"tiktok", "youtube", "simulasi"};
+    if (!platforms.contains(row.value("senderPlatform").toString()) ||
+        !platforms.contains(row.value("targetPlatform").toString())) {
+        reason = "invalid_history_platform";
+        return false;
+    }
+    if (row.value("isTest").metaType().id() != QMetaType::Bool) {
+        reason = "invalid_history_isTest";
+        return false;
+    }
+    int pointsSpent = 0;
+    if (!safeInteger(row.value("pointsSpent"), 0, 1000000, pointsSpent)) {
+        reason = "invalid_history_pointsSpent";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 ThrowablesEngine::ThrowablesEngine(QString filePath, QObject *parent)
@@ -135,6 +169,7 @@ QVariantMap ThrowablesEngine::publicState() const
         {"queue", queueStatus()},
         {"storageAvailable", storageError_.isEmpty()},
         {"storageError", storageError_},
+        {"stats", historyStats()},
         {"recentDispatches", QVariantList{}},
         {"options", QVariantMap{
             {"throwAnimations", kThrowAnimations},
@@ -163,6 +198,93 @@ QVariantList ThrowablesEngine::listItems(bool enabledOnly) const
             : orderA < orderB;
     });
     return result;
+}
+
+QVariantList ThrowablesEngine::historyEntries(
+    int limit, const QString &platform, const QString &itemId,
+    const QString &search, bool includeTests) const
+{
+    const int safeLimit = std::clamp(limit, 1, kMaximumHistoryPageSize);
+    const QString cleanPlatform = platform.trimmed().toLower();
+    const QString cleanItemId = slugifyId(itemId);
+    if (!itemId.trimmed().isEmpty() && cleanItemId.isEmpty()) return {};
+    const QString cleanSearch = search.trimmed();
+    QVariantList result;
+    for (auto it = history_.crbegin(); it != history_.crend(); ++it) {
+        const QVariantMap entry = it->toMap();
+        if (!includeTests && entry.value("isTest").toBool()) continue;
+        if (!cleanPlatform.isEmpty() &&
+            entry.value("senderPlatform").toString() != cleanPlatform &&
+            entry.value("targetPlatform").toString() != cleanPlatform) continue;
+        if (!cleanItemId.isEmpty() &&
+            entry.value("itemId").toString() != cleanItemId) continue;
+        if (!cleanSearch.isEmpty()) {
+            const QString searchable = QStringList{
+                entry.value("senderUsername").toString(),
+                entry.value("senderDisplayName").toString(),
+                entry.value("targetUsername").toString(),
+                entry.value("targetDisplayName").toString(),
+                entry.value("itemName").toString(),
+                entry.value("itemId").toString(),
+                entry.value("senderPlatform").toString(),
+                entry.value("targetPlatform").toString()
+            }.join(QLatin1Char(' '));
+            if (!searchable.contains(cleanSearch, Qt::CaseInsensitive)) continue;
+        }
+        result.push_back(entry);
+        if (result.size() >= safeLimit) break;
+    }
+    return result;
+}
+
+QVariantMap ThrowablesEngine::historyStats() const
+{
+    QVariantMap byPlatform = {
+        {"tiktok", 0}, {"youtube", 0}, {"simulasi", 0}
+    };
+    QHash<QString, QVariantMap> itemCounts;
+    int totalThrows = 0;
+    int totalPointsSpent = 0;
+    int crossPlatformThrows = 0;
+    for (auto it = history_.crbegin(); it != history_.crend(); ++it) {
+        const QVariantMap row = it->toMap();
+        if (row.value("isTest").toBool() ||
+            row.value("status").toString() != "completed") continue;
+        ++totalThrows;
+        totalPointsSpent += row.value("pointsSpent").toInt();
+        const QString senderPlatform = row.value("senderPlatform").toString();
+        const QString targetPlatform = row.value("targetPlatform").toString();
+        byPlatform.insert(senderPlatform, byPlatform.value(senderPlatform).toInt() + 1);
+        if (senderPlatform != targetPlatform) ++crossPlatformThrows;
+
+        const QString itemId = row.value("itemId").toString();
+        QVariantMap count = itemCounts.value(itemId);
+        if (count.isEmpty()) {
+            count = {
+                {"itemId", itemId},
+                {"itemName", row.value("itemName")},
+                {"itemIcon", row.value("itemIcon")},
+                {"count", 0}
+            };
+        }
+        count.insert("count", count.value("count").toInt() + 1);
+        itemCounts.insert(itemId, count);
+    }
+    QVariantMap topItem;
+    for (auto it = itemCounts.cbegin(); it != itemCounts.cend(); ++it) {
+        const QVariantMap item = it.value();
+        if (topItem.isEmpty() || item.value("count").toInt() >
+                topItem.value("count").toInt()) {
+            topItem = item;
+        }
+    }
+    return {
+        {"totalThrows", totalThrows},
+        {"totalPointsSpent", totalPointsSpent},
+        {"crossPlatformThrows", crossPlatformThrows},
+        {"topItem", topItem.isEmpty() ? QVariant() : QVariant(topItem)},
+        {"byPlatform", byPlatform}
+    };
 }
 
 QVariantMap ThrowablesEngine::settings() const
@@ -372,9 +494,11 @@ bool ThrowablesEngine::load()
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
     const QJsonObject root = document.object();
+    const int schemaVersion = root.value("version").toInt();
     if (parseError.error != QJsonParseError::NoError || !document.isObject() ||
-        root.value("version").toInt() != 1 || !root.value("items").isArray() ||
-        !root.value("settings").isObject()) {
+        (schemaVersion != 1 && schemaVersion != 2) ||
+        !root.value("items").isArray() || !root.value("settings").isObject() ||
+        (schemaVersion == 2 && !root.value("history").isArray())) {
         storageError_ = QStringLiteral("Invalid Throwables store: %1")
                             .arg(parseError.errorString());
         emit persistenceError(storageError_);
@@ -415,6 +539,32 @@ bool ThrowablesEngine::load()
         }
         loadedItems.push_back(restoredItem);
     }
+    QVariantList loadedHistory;
+    if (schemaVersion == 2) {
+        const QJsonArray rows = root.value("history").toArray();
+        if (rows.size() > kMaximumHistoryEntries) {
+            storageError_ = "Throwables history exceeds the 2000 entry limit.";
+            emit persistenceError(storageError_);
+            return false;
+        }
+        for (const QJsonValue &value : rows) {
+            if (!value.isObject()) {
+                storageError_ = "Invalid entry in Throwables history.";
+                emit persistenceError(storageError_);
+                return false;
+            }
+            const QVariantMap row = value.toObject().toVariantMap();
+            QString reason;
+            if (!validateHistoryRow(row, reason)) {
+                storageError_ = QStringLiteral("Invalid stored Throwables history: %1")
+                                    .arg(reason);
+                emit persistenceError(storageError_);
+                return false;
+            }
+            loadedHistory.push_back(row);
+        }
+    }
+    history_ = loadedHistory;
     const bool reseedDefaults = loadedItems.isEmpty();
     items_ = reseedDefaults ? defaultItems() : loadedItems;
     settings_ = defaultSettings();
@@ -494,9 +644,10 @@ bool ThrowablesEngine::save()
     }
 
     QJsonObject root;
-    root.insert("version", 1);
+    root.insert("version", 2);
     root.insert("items", QJsonArray::fromVariantList(items_));
     root.insert("settings", QJsonObject::fromVariantMap(settings_));
+    root.insert("history", QJsonArray::fromVariantList(history_));
     const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
     if (bytes.size() > kMaximumStoreBytes) {
         storageError_ = "Throwables store exceeds the 1 MiB size limit.";
@@ -740,6 +891,37 @@ ThrowablesResult ThrowablesEngine::triggerTestThrow(const QVariantMap &input)
         {"createdAt", QDateTime::fromMSecsSinceEpoch(now, Qt::UTC).toString(Qt::ISODateWithMs)},
         {"timestamp", now}
     };
+    const QVariantMap historyEntry = {
+        {"id", eventId},
+        {"transactionId", eventId},
+        {"senderPlatform", senderPlatform},
+        {"senderPlatformUserId", senderId},
+        {"senderUsername", senderName},
+        {"senderDisplayName", senderName},
+        {"targetPlatform", targetPlatform},
+        {"targetPlatformUserId", targetId},
+        {"targetUsername", targetName},
+        {"targetDisplayName", targetName},
+        {"itemId", selectedItem.value("id")},
+        {"itemName", selectedItem.value("name")},
+        {"itemIcon", selectedItem.value("icon")},
+        {"pointsSpent", 0},
+        {"status", "test"},
+        {"isTest", true},
+        {"createdAt", event.value("createdAt")}
+    };
+    QString historyError;
+    if (!validateHistoryRow(historyEntry, historyError)) {
+        return {false, 400, historyError, {}};
+    }
+    const QVariantList previousHistory = history_;
+    history_.push_back(historyEntry);
+    if (history_.size() > kMaximumHistoryEntries) history_.removeFirst();
+    if (!save()) {
+        history_ = previousHistory;
+        return {false, 500, "persistence_failed", {}};
+    }
+    emit stateChanged();
     QString queueError;
     if (!enqueueEvent(event, 2, queueError)) {
         return {false, 409, queueError, {}};

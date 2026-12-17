@@ -27,6 +27,10 @@ public:
 
     QVariantMap publicState() const;
     QVariantList listItems(bool enabledOnly = false) const;
+    QVariantList historyEntries(int limit = 50, const QString &platform = {},
+                                const QString &itemId = {}, const QString &search = {},
+                                bool includeTests = true) const;
+    QVariantMap historyStats() const;
     QVariantMap settings() const;
     QString storageError() const;
 
@@ -56,6 +60,7 @@ private:
 
     QString filePath_;
     QVariantList items_;
+    QVariantList history_;
     QVariantMap settings_;
     QVector<QVariantMap> queue_;
     QHash<QString, QVariantMap> activeEvents_;
