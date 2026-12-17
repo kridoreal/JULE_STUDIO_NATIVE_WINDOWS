@@ -72,6 +72,9 @@ void TtsEngineTest::awardsCorrectAnswers()
     QVERIFY(answer.correct);
     QCOMPARE(answer.username, QString("viewer"));
     QCOMPARE(answer.answer, QString("SATE"));
+    QVERIFY(!answer.wordId.isEmpty());
+    QCOMPARE(answer.theme, QString("makanan indonesia"));
+    QCOMPARE(answer.round, 1);
     const QVariantMap overlay = engine.overlayState();
     QCOMPARE(overlay.value("mode").toString(), QString("tts"));
     QCOMPARE(overlay.value("type").toString(), QString("tts_success"));

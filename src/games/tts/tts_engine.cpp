@@ -1308,7 +1308,15 @@ TtsAnswerResult TtsEngine::processChatAnswer(
             roundExpired_ = false;
         }
         emit stateChanged();
-        return {true, username, expected, points};
+        return {
+            true,
+            username,
+            expected,
+            points,
+            wordId,
+            theme_,
+            round_
+        };
     }
     return {};
 }

@@ -94,6 +94,10 @@ private:
     void applyLabirinPointRewardsBatch(const QVariantList &rewards);
     void applySiapaPointReward(const QVariantMap &reward);
     void applySiapaPointRewardsBatch(const QVariantList &rewards);
+    void applyTtsPointReward(
+        const QVariantMap &identity,
+        const games::TtsAnswerResult &answer,
+        const QString &eventId);
     void serveLabirinAction(QTcpSocket *socket, const QByteArray &body);
     void serveSiapaAction(QTcpSocket *socket, const QByteArray &body);
     void serveQuizAction(QTcpSocket *socket, const QByteArray &body);

@@ -26,6 +26,9 @@ struct TtsAnswerResult
     QString username;
     QString answer;
     int points = 0;
+    QString wordId;
+    QString theme;
+    int round = 0;
 };
 
 class TtsEngine final : public QObject

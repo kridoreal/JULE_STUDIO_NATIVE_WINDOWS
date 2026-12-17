@@ -203,6 +203,15 @@ LocalCompatibilityServer::LocalCompatibilityServer(
                     const games::TtsAnswerResult answer =
                         ttsEngine_.processChatAnswer(authorName, message);
                     if (answer.correct) {
+                        applyTtsPointReward(
+                            QVariantMap{
+                                {"platform", platform},
+                                {"platformUserId", platformUserId},
+                                {"username", authorName},
+                                {"displayName", authorName}
+                            },
+                            answer,
+                            payload.value("eventId").toString());
                         item.insert("ttsAnswer", QVariantMap{
                             {"answer", answer.answer},
                             {"points", answer.points}
@@ -582,6 +591,78 @@ void LocalCompatibilityServer::applySiapaPointReward(const QVariantMap &reward)
             qWarning().noquote()
                 << QStringLiteral("Siapa points reward %1 failed: %2")
                        .arg(eventId,
+                            errorMessage.isEmpty() ? reason : errorMessage);
+        });
+}
+
+void LocalCompatibilityServer::applyTtsPointReward(
+    const QVariantMap &identity,
+    const games::TtsAnswerResult &answer,
+    const QString &eventId)
+{
+    const QString platform = identity.value("platform").toString().trimmed().toLower();
+    const QString platformUserId =
+        identity.value("platformUserId").toString().trimmed();
+    const QString username = identity.value("username").toString().trimmed();
+    const QString displayName =
+        identity.value("displayName").toString().trimmed();
+    const QString stableEventId = eventId.trimmed();
+    if ((platform != QStringLiteral("tiktok") &&
+         platform != QStringLiteral("youtube")) ||
+        platformUserId.isEmpty() || platformUserId.size() > 256 ||
+        username.isEmpty() || username.size() > 128 ||
+        displayName.size() > 128 ||
+        stableEventId.isEmpty() || stableEventId.size() > 200 ||
+        answer.wordId.isEmpty() ||
+        answer.round < 1 || answer.points <= 0 ||
+        answer.points > 1000000000) {
+        qWarning().noquote()
+            << "TTS points reward not sent: stable live identity or answer metadata is unavailable.";
+        return;
+    }
+    if (!hostedCloudClient_) {
+        qWarning().noquote()
+            << "TTS points reward not sent: JULE Cloud client unavailable.";
+        return;
+    }
+
+    const QByteArray idempotencyMaterial = QStringList{
+        platform,
+        platformUserId,
+        stableEventId
+    }.join(QLatin1Char('\n')).toUtf8();
+    const QString idempotencyKey =
+        QStringLiteral("native:tts:%1").arg(QString::fromLatin1(
+            QCryptographicHash::hash(
+                idempotencyMaterial,
+                QCryptographicHash::Sha256).toHex()));
+    QVariantMap transaction = identity;
+    transaction.insert("amount", answer.points);
+    transaction.insert("source", "tts");
+    transaction.insert(
+        "description",
+        QStringLiteral("JULE TTS round %1: %2")
+            .arg(answer.round)
+            .arg(answer.theme));
+    transaction.insert("eventId", idempotencyKey);
+    transaction.insert("idempotencyKey", idempotencyKey);
+    hostedCloudClient_->applyPoints(
+        transaction,
+        [idempotencyKey](bool requestSucceeded,
+                         QVariantMap result,
+                         QString errorMessage) {
+            if (requestSucceeded &&
+                (result.value("success").toBool() ||
+                 result.value("duplicate").toBool())) {
+                return;
+            }
+            QString reason = result.value("reason").toString();
+            if (reason.isEmpty()) {
+                reason = QStringLiteral("points_request_failed");
+            }
+            qWarning().noquote()
+                << QStringLiteral("TTS points reward %1 failed: %2")
+                       .arg(idempotencyKey,
                             errorMessage.isEmpty() ? reason : errorMessage);
         });
 }
@@ -2932,7 +3013,18 @@ void LocalCompatibilityServer::serveChatSimulation(
             ttsAction = {{"type", "theme_vote"}, {"accepted", accepted}};
         } else {
             ttsAnswer = ttsEngine_.processChatAnswer(authorName, message);
-            if (ttsAnswer.correct) gameProcessed = true;
+            if (ttsAnswer.correct) {
+                gameProcessed = true;
+                applyTtsPointReward(
+                    QVariantMap{
+                        {"platform", platform},
+                        {"platformUserId", platformUserId},
+                        {"username", username},
+                        {"displayName", authorName}
+                    },
+                    ttsAnswer,
+                    chatEventId);
+            }
         }
     }
 
