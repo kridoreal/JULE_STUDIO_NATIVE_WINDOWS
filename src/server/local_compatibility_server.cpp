@@ -199,6 +199,8 @@ LocalCompatibilityServer::LocalCompatibilityServer(
     });
     connect(&warzoneEngine_, &games::WarzoneEngine::stateChanged,
             this, &LocalCompatibilityServer::publishOverlayState);
+    connect(&ttsEngine_, &games::TtsEngine::stateChanged,
+            this, &LocalCompatibilityServer::publishOverlayState);
     connect(&interactionWarEngine_, &games::InteractionWarEngine::eventOccurred,
             this, [this](const QVariantMap &event) {
         publishChatEvent("interaction-war", event);
@@ -2694,6 +2696,7 @@ void LocalCompatibilityServer::serveChatSimulation(
     };
 
     games::QuizAnswerResult quizAnswer;
+    games::TtsAnswerResult ttsAnswer;
     QVariantMap quizRewardUnavailable;
     QVariantMap siapaAction;
     QVariantMap labirinAction;
@@ -2787,8 +2790,7 @@ void LocalCompatibilityServer::serveChatSimulation(
         gameProcessed = true;
         quizAnswer = quizEngine_->checkAnswer(authorName, message);
     } else if (eventType == "chat" && ttsEngine_.isActive()) {
-        const games::TtsAnswerResult ttsAnswer =
-            ttsEngine_.processChatAnswer(authorName, message);
+        ttsAnswer = ttsEngine_.processChatAnswer(authorName, message);
         if (ttsAnswer.correct) {
             gameProcessed = true;
         }
@@ -3209,6 +3211,14 @@ void LocalCompatibilityServer::serveChatSimulation(
             {"user", quizAnswer.user},
             {"points", quizAnswer.points},
             {"rank", quizAnswer.rank}
+        });
+    }
+    if (ttsAnswer.correct) {
+        response.insert("ttsAnswer", QVariantMap{
+            {"correct", true},
+            {"user", ttsAnswer.username},
+            {"answer", ttsAnswer.answer},
+            {"points", ttsAnswer.points}
         });
     }
     if (!siapaAction.isEmpty()) {
@@ -4044,6 +4054,9 @@ QVariantMap LocalCompatibilityServer::currentOverlayState() const
         state = votingEngine_->publicState();
     } else if (quizEngine_ && quizEngine_->hasVisibleState()) {
         state = quizEngine_->publicState();
+    } else if (ttsEngine_.isActive()) {
+        state = ttsEngine_.publicState();
+        state.insert("mode", QStringLiteral("tts"));
     } else {
         state = gameEngine_.publicState();
         if (historyStore_) {

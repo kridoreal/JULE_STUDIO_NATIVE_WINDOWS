@@ -109,6 +109,7 @@ private slots:
     void acceptsFragmentedLargeRequestBodies();
     void startsSiapaAndRoutesSimulatedPlayerCommands();
     void quizConsumesSimulatedChatAndPublishesOverlayState();
+    void ttsConsumesSimulatedChatAndPublishesOverlayState();
     void votesFromChatAndPublishesResultsToOverlays();
     void streamsOverlayStateOverSse();
     void streamsMediaShareStateOverSse();
@@ -830,6 +831,61 @@ void LocalCompatibilityServerTest::quizConsumesSimulatedChatAndPublishesOverlayS
             "/api/quiz/action",
             R"({"action":"start","questions":[{"clue":"A fruit","answer":"apple"}]})"));
     QVERIFY(blockedQuiz.startsWith("HTTP/1.1 409 Conflict"));
+}
+
+void LocalCompatibilityServerTest::ttsConsumesSimulatedChatAndPublishesOverlayState()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray started = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/tts/action",
+            R"({"action":"start","theme":"makanan indonesia"})"));
+    QVERIFY(started.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(QJsonDocument::fromJson(responseBody(started))
+        .object().value("success").toBool());
+
+    const QByteArray correctAnswer = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/bot/simulate-chat",
+            R"({"authorName":"viewer-tts","message":"SATE"})"));
+    QVERIFY(correctAnswer.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject chatPayload = QJsonDocument::fromJson(
+        responseBody(correctAnswer)).object();
+    QCOMPARE(chatPayload.value("botProcessed").toBool(), true);
+    QCOMPARE(chatPayload.value("ttsAnswer").toObject()
+                 .value("answer").toString(),
+             QString("SATE"));
+
+    const QByteArray state = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/overlay"));
+    QVERIFY(state.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject overlay =
+        QJsonDocument::fromJson(responseBody(state)).object();
+    QCOMPARE(overlay.value("mode").toString(), QString("tts"));
+    QCOMPARE(overlay.value("leaderboard").toArray().first().toObject()
+                 .value("username").toString(),
+             QString("viewer-tts"));
+
+    const QByteArray stopped = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/tts/action",
+            R"({"action":"stop"})"));
+    QVERIFY(stopped.startsWith("HTTP/1.1 200 OK"));
 }
 
 void LocalCompatibilityServerTest::startsSiapaAndRoutesSimulatedPlayerCommands()
