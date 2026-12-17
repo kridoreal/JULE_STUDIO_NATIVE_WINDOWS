@@ -15,6 +15,7 @@
 #include "games/warzone/warzone_engine.h"
 #include "games/interaction_war/interaction_war_engine.h"
 #include "games/story/story_engine.h"
+#include "games/singer/singer_engine.h"
 
 #include <QHash>
 #include <QObject>
@@ -138,6 +139,7 @@ private:
     games::WarzoneEngine warzoneEngine_;
     games::InteractionWarEngine interactionWarEngine_;
     games::StoryEngine storyEngine_;
+    games::SingerEngine singerEngine_;
     QMetaObject::Connection throwablesSettingsConnection_;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
     SettingsStore *settingsStore_ = nullptr;

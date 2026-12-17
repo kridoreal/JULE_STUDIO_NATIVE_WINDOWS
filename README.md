@@ -8,6 +8,7 @@ Native Windows **v0.0.1** berbasis C++20/Qt untuk migrasi JULE STUDIO dengan bas
 - Windows SAPI dasar tersedia melalui endpoint loopback untuk enumerasi voice dan sintesis WAV.
 - Engine Warzone native tersedia untuk lobby, deploy, fase eliminasi, dan champion.
 - Fondasi Interaction War dan Story native tersedia melalui API/state lokal.
+- Fondasi Singer native tersedia untuk antrean prioritas, pause/resume, dan clear.
 - Live TikTok/YouTube tersedia melalui sidecar Node lokal yang dikontrol Native C++; memerlukan Node.js dan dependency npm, serta konfigurasi target live.
 - Engine TTS native dasar tersedia dengan tema, ronde, timer, pause/resume, jawaban chat, dan leaderboard sesi.
 - **Dipertahankan:** 78 file OBS Browser Source di `resources/overlay/`.

@@ -196,6 +196,8 @@ LocalCompatibilityServer::LocalCompatibilityServer(
             this, [this](const QVariantMap &event) {
         publishChatEvent("interaction-war", event);
     });
+    connect(&singerEngine_, &games::SingerEngine::stateChanged,
+            this, &LocalCompatibilityServer::publishOverlayState);
 }
 
 LocalCompatibilityServer::~LocalCompatibilityServer()
@@ -801,6 +803,40 @@ void LocalCompatibilityServer::dispatch(
     }
 
     if (request.method == "POST") {
+        if (path == "/api/singer/action") {
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            if (!document.isObject()) {
+                reject(socket, 400, "invalid_json");
+                return;
+            }
+            const QJsonObject input = document.object();
+            const QString action =
+                input.value("action").toString().trimmed().toLower();
+            games::SingerOperation result;
+            if (action == "enqueue") {
+                result = singerEngine_.enqueue(
+                    input.value("type").toString(),
+                    input.value("user").toString(),
+                    input.value("text").toString(),
+                    input.value("priority").toInt(2));
+            } else if (action == "clear") {
+                result = singerEngine_.clear();
+            } else if (action == "pause") {
+                result = singerEngine_.pause();
+            } else if (action == "resume") {
+                result = singerEngine_.resume();
+            } else {
+                reject(socket, 400, "invalid_singer_action");
+                return;
+            }
+            respondJson(socket, result.success ? 200 : 409, {
+                {"success", result.success},
+                {"reason", result.reason},
+                {"message", result.message},
+                {"state", singerEngine_.publicState()}
+            });
+            return;
+        }
         if (path == "/api/interaction-war/action") {
             const QJsonDocument document = QJsonDocument::fromJson(request.body);
             if (!document.isObject()) {
@@ -1121,6 +1157,10 @@ void LocalCompatibilityServer::dispatch(
     }
 
     const bool headOnly = request.method == "HEAD";
+    if (path == "/api/singer/state") {
+        respondJson(socket, 200, singerEngine_.publicState(), headOnly);
+        return;
+    }
     if (path == "/api/interaction-war/state") {
         respondJson(socket, 200, interactionWarEngine_.publicState(), headOnly);
         return;

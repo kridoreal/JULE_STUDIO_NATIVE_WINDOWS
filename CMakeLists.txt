@@ -66,6 +66,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/games/interaction_war/interaction_war_engine.h
     src/games/story/story_engine.cpp
     src/games/story/story_engine.h
+    src/games/singer/singer_engine.cpp
+    src/games/singer/singer_engine.h
 )
 
 target_include_directories(JuleStudioNative PRIVATE src)
@@ -248,6 +250,8 @@ if(BUILD_TESTING)
         src/games/interaction_war/interaction_war_engine.h
         src/games/story/story_engine.cpp
         src/games/story/story_engine.h
+        src/games/singer/singer_engine.cpp
+        src/games/singer/singer_engine.h
         tests/local_compatibility_server_test.cpp
     )
     target_include_directories(LocalCompatibilityServerTests PRIVATE src)
@@ -365,4 +369,13 @@ if(BUILD_TESTING)
     target_include_directories(StoryEngineTests PRIVATE src)
     target_link_libraries(StoryEngineTests PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME StoryEngineTests COMMAND StoryEngineTests)
+
+    qt_add_executable(SingerEngineTests
+        src/games/singer/singer_engine.cpp
+        src/games/singer/singer_engine.h
+        tests/singer_engine_test.cpp
+    )
+    target_include_directories(SingerEngineTests PRIVATE src)
+    target_link_libraries(SingerEngineTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME SingerEngineTests COMMAND SingerEngineTests)
 endif()
