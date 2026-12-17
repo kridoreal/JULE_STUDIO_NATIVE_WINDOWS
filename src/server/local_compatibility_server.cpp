@@ -2060,6 +2060,95 @@ void LocalCompatibilityServer::serveChatSimulation(
         gameProcessed = true;
         quizAnswer = quizEngine_->checkAnswer(authorName, message);
     }
+
+    QVariantMap throwablesCommand;
+    if (!botRoute && eventType == "chat" && throwablesEngine_) {
+        const QStringList commandParts = message.split(
+            QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+        const QString verb = commandParts.isEmpty()
+            ? QString() : commandParts.first().toLower();
+        if (verb == "!item" || verb == "!items") {
+            const QVariantList items = throwablesEngine_->listItems(true);
+            QStringList summaries;
+            for (const QVariant &entry : items) {
+                const QVariantMap item = entry.toMap();
+                summaries.push_back(QStringLiteral("%1 %2 (%3 poin)")
+                    .arg(item.value("icon").toString())
+                    .arg(item.value("name").toString())
+                    .arg(item.value("price").toInt()));
+            }
+            throwablesCommand = {
+                {"handled", true},
+                {"success", !items.isEmpty()},
+                {"items", items},
+                {"message", items.isEmpty()
+                    ? QStringLiteral("Saat ini belum ada item Throwables yang aktif.")
+                    : QStringLiteral("Daftar Item Throwables Aktif: %1")
+                          .arg(summaries.join(QStringLiteral(" • ")))}
+            };
+        } else if (verb == "!iteminfo") {
+            const QString query = commandParts.mid(1).join(QLatin1Char(' ')).trimmed();
+            if (query.isEmpty()) {
+                throwablesCommand = {
+                    {"handled", true}, {"success", false},
+                    {"reason", "missing_item_name"},
+                    {"message", "Gunakan: !iteminfo <nama_item> (contoh: !iteminfo sandal)."}
+                };
+            } else {
+                QVariantMap selectedItem;
+                for (const QVariant &entry : throwablesEngine_->listItems()) {
+                    const QVariantMap item = entry.toMap();
+                    if (item.value("id").toString().compare(query, Qt::CaseInsensitive) == 0 ||
+                        item.value("name").toString().compare(query, Qt::CaseInsensitive) == 0) {
+                        selectedItem = item;
+                        break;
+                    }
+                }
+                if (selectedItem.isEmpty()) {
+                    throwablesCommand = {
+                        {"handled", true}, {"success", false},
+                        {"reason", "item_not_found"},
+                        {"message", QStringLiteral(
+                            "Item \"%1\" tidak ditemukan. Ketik !item untuk melihat daftar item.")
+                                .arg(query)}
+                    };
+                } else {
+                    const double cooldown = selectedItem.value("cooldownMs").toInt() / 1000.0;
+                    const double duration = selectedItem.value("durationMs").toInt() / 1000.0;
+                    const QString status = selectedItem.value("enabled").toBool()
+                        ? QStringLiteral("Aktif") : QStringLiteral("Nonaktif");
+                    const QString effect = selectedItem.value("description").toString().isEmpty()
+                        ? selectedItem.value("impactAnimation").toString()
+                        : selectedItem.value("description").toString();
+                    const QString infoMessage = QStringLiteral(
+                        "%1 %2 (%3) | Harga: %4 poin | Cooldown: %5d | Durasi: %6d | Status: %7 | Efek: %8")
+                        .arg(selectedItem.value("icon").toString())
+                        .arg(selectedItem.value("name").toString())
+                        .arg(selectedItem.value("id").toString())
+                        .arg(selectedItem.value("price").toInt())
+                        .arg(QString::number(cooldown, 'f', 1))
+                        .arg(QString::number(duration, 'f', 1))
+                        .arg(status)
+                        .arg(effect);
+                    throwablesCommand = {
+                        {"handled", true}, {"success", true},
+                        {"item", selectedItem},
+                        {"message", infoMessage}
+                    };
+                }
+            }
+        } else if (verb == "!lempar" || verb == "!saldo") {
+            const QString messageText = verb == "!lempar"
+                ? QStringLiteral("Lempar live belum aktif karena konektor live dan layanan points belum dipindahkan. Tes animasi lokal tersedia melalui /api/throwables/test.")
+                : QStringLiteral("Saldo belum tersedia karena layanan points belum dipindahkan.");
+            throwablesCommand = {
+                {"handled", true}, {"success", false},
+                {"reason", "points_service_unavailable"},
+                {"message", messageText}
+            };
+        }
+    }
+
     publishChatEvent("message", item);
     QVariantMap response = {
         {"success", true},
@@ -2083,6 +2172,9 @@ void LocalCompatibilityServer::serveChatSimulation(
     }
     if (!labirinAction.isEmpty()) {
         response.insert("labirinAction", labirinAction);
+    }
+    if (!throwablesCommand.isEmpty()) {
+        response.insert("throwablesCommand", throwablesCommand);
     }
     if (botRoute) {
         response.insert("botProcessed", gameProcessed);

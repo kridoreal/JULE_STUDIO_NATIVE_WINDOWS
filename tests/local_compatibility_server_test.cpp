@@ -375,6 +375,34 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
         requestFor(server.port(), "POST", "/api/chat/simulate",
             R"({"platform":"tiktok","authorName":"viewer","message":"hello"})"));
     QVERIFY(simulatedPlayer.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray itemCommand = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"tiktok","authorName":"viewer","message":"!items"})"));
+    QVERIFY(itemCommand.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject itemCommandResult = QJsonDocument::fromJson(
+        responseBody(itemCommand)).object().value("throwablesCommand").toObject();
+    QCOMPARE(itemCommandResult.value("success").toBool(), true);
+    QCOMPARE(itemCommandResult.value("items").toArray().size(), 10);
+    const QByteArray itemInfo = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"tiktok","authorName":"viewer","message":"!iteminfo sandal"})"));
+    const QJsonObject itemInfoResult = QJsonDocument::fromJson(
+        responseBody(itemInfo)).object().value("throwablesCommand").toObject();
+    QCOMPARE(itemInfoResult.value("success").toBool(), true);
+    QCOMPARE(itemInfoResult.value("item").toObject().value("id").toString(),
+             QString("sandal"));
+    const QByteArray unavailableThrow = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"tiktok","authorName":"viewer","message":"!lempar @host sandal"})"));
+    QVERIFY(unavailableThrow.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject unavailableThrowResult = QJsonDocument::fromJson(
+        responseBody(unavailableThrow)).object().value("throwablesCommand").toObject();
+    QCOMPARE(unavailableThrowResult.value("success").toBool(), false);
+    QCOMPARE(unavailableThrowResult.value("reason").toString(),
+             QString("points_service_unavailable"));
     const QByteArray players = sendRequest(
         server.port(), requestFor(server.port(), "GET", "/api/throwables/players"));
     QVERIFY(players.startsWith("HTTP/1.1 200 OK"));
