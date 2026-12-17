@@ -60,6 +60,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/live_bridge_manager.h
     src/speech_transcription_manager.cpp
     src/speech_transcription_manager.h
+    src/speech_audio_converter.cpp
+    src/speech_audio_converter.h
     src/games/tts/tts_engine.cpp
     src/games/tts/tts_engine.h
     src/games/warzone/warzone_engine.cpp
@@ -92,16 +94,22 @@ add_custom_command(TARGET JuleStudioNative POST_BUILD
     VERBATIM
 )
 add_custom_command(TARGET JuleStudioNative POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/speech-sidecar"
+        "$<TARGET_FILE_DIR:JuleStudioNative>/speech-sidecar"
+    VERBATIM
+)
+add_custom_command(TARGET JuleStudioNative POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/package.json"
         "$<TARGET_FILE_DIR:JuleStudioNative>/package.json"
     VERBATIM
 )
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/live-sidecar/node_modules")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/node_modules")
     add_custom_command(TARGET JuleStudioNative POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/live-sidecar/node_modules"
-            "$<TARGET_FILE_DIR:JuleStudioNative>/live-sidecar/node_modules"
+            "${CMAKE_CURRENT_SOURCE_DIR}/node_modules"
+            "$<TARGET_FILE_DIR:JuleStudioNative>/node_modules"
         VERBATIM
     )
 endif()
@@ -112,6 +120,14 @@ install(TARGETS JuleStudioNative
 install(DIRECTORY resources/overlay
     DESTINATION resources
 )
+install(DIRECTORY live-sidecar speech-sidecar
+    DESTINATION .
+)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/node_modules")
+    install(DIRECTORY node_modules
+        DESTINATION .
+    )
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
@@ -246,6 +262,8 @@ if(BUILD_TESTING)
         src/live_bridge_manager.h
         src/speech_transcription_manager.cpp
         src/speech_transcription_manager.h
+        src/speech_audio_converter.cpp
+        src/speech_audio_converter.h
         src/games/tts/tts_engine.cpp
         src/games/tts/tts_engine.h
         src/games/warzone/warzone_engine.cpp
@@ -383,4 +401,17 @@ if(BUILD_TESTING)
     target_include_directories(SingerEngineTests PRIVATE src)
     target_link_libraries(SingerEngineTests PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME SingerEngineTests COMMAND SingerEngineTests)
+
+    qt_add_executable(SpeechAudioConverterTests
+        src/speech_audio_converter.cpp
+        src/speech_audio_converter.h
+        tests/speech_audio_converter_test.cpp
+    )
+    target_include_directories(SpeechAudioConverterTests PRIVATE src)
+    target_link_libraries(SpeechAudioConverterTests PRIVATE
+        Qt6::Core
+        Qt6::Multimedia
+        Qt6::Test
+    )
+    add_test(NAME SpeechAudioConverterTests COMMAND SpeechAudioConverterTests)
 endif()

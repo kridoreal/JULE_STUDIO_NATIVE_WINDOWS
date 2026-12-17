@@ -27,6 +27,7 @@ bool SpeechTranscriptionManager::start(
     const QString &language)
 {
     if (isRunning()) return false;
+    if (process_ || audioSource_) stop();
     if (apiKey.trimmed().isEmpty()) {
         status_ = "error";
         lastError_ = "Deepgram API key belum dikonfigurasi.";
@@ -47,43 +48,60 @@ bool SpeechTranscriptionManager::start(
     format.setSampleFormat(QAudioFormat::Int16);
     if (!input.isFormatSupported(format)) {
         format = input.preferredFormat();
-        format.setChannelCount(1);
-        format.setSampleRate(16000);
-        format.setSampleFormat(QAudioFormat::Int16);
+        if (!canConvertSpeechAudioFormat(format)) {
+            status_ = "error";
+            lastError_ =
+                "Format mikrofon tidak didukung; gunakan PCM 8-48 kHz dengan 1-8 channel.";
+            emit statusChanged(status_, lastError_);
+            return false;
+        }
     }
+    audioFormat_ = format;
     audioSource_ = new QAudioSource(input, format, this);
 
+    stopping_ = false;
     process_ = new QProcess(this);
     connect(process_, &QProcess::readyReadStandardOutput,
             this, &SpeechTranscriptionManager::processOutput);
     connect(process_, &QProcess::errorOccurred, this,
             [this](QProcess::ProcessError) {
-        status_ = "error";
-        lastError_ = "Deepgram relay tidak dapat dijalankan.";
-        emit statusChanged(status_, lastError_);
+        setError("Deepgram relay tidak dapat dijalankan.");
+    });
+    connect(process_, &QProcess::finished, this,
+            [this](int exitCode, QProcess::ExitStatus exitStatus) {
+        if (!stopping_ && status_ == "recording") {
+            const QString message = exitStatus == QProcess::CrashExit
+                ? QStringLiteral("Deepgram relay berhenti secara tidak terduga.")
+                : QStringLiteral("Deepgram relay berhenti (kode %1).").arg(exitCode);
+            setError(message);
+        }
+        if (process_) {
+            process_->deleteLater();
+            process_ = nullptr;
+        }
     });
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert("DEEPGRAM_API_KEY", apiKey);
     environment.insert("DEEPGRAM_LANGUAGE",
                        language == "en-US" ? "en-US" : "id");
+    environment.insert("DEEPGRAM_SAMPLE_RATE",
+                       QString::number(audioFormat_.sampleRate()));
+    environment.insert("DEEPGRAM_CHANNELS",
+                       QString::number(audioFormat_.channelCount()));
     process_->setProcessEnvironment(environment);
     const QString script = QDir(QCoreApplication::applicationDirPath())
         .filePath("speech-sidecar/deepgram_relay.js");
     process_->start("node", {script});
     if (!process_->waitForStarted(5000)) {
-        status_ = "error";
-        lastError_ = "Deepgram relay Node.js gagal dimulai.";
-        emit statusChanged(status_, lastError_);
         stop();
+        setError("Deepgram relay Node.js gagal dimulai.");
         return false;
     }
 
     audioDevice_ = audioSource_->start();
     if (!audioDevice_) {
-        status_ = "error";
-        lastError_ = "Mikrofon tidak dapat dibuka.";
-        emit statusChanged(status_, lastError_);
         stop();
+        setError("Mikrofon tidak dapat dibuka.");
         return false;
     }
     status_ = "recording";
@@ -95,13 +113,8 @@ bool SpeechTranscriptionManager::start(
 
 void SpeechTranscriptionManager::stop()
 {
-    captureTimer_.stop();
-    if (audioSource_) {
-        audioSource_->stop();
-        audioSource_->deleteLater();
-        audioSource_ = nullptr;
-        audioDevice_ = nullptr;
-    }
+    stopping_ = true;
+    stopCapture();
     if (process_) {
         process_->closeWriteChannel();
         process_->waitForFinished(1500);
@@ -115,6 +128,29 @@ void SpeechTranscriptionManager::stop()
     outputBuffer_.clear();
     status_ = "stopped";
     emit statusChanged(status_);
+}
+
+void SpeechTranscriptionManager::stopCapture()
+{
+    captureTimer_.stop();
+    if (audioSource_) {
+        audioSource_->stop();
+        audioSource_->deleteLater();
+        audioSource_ = nullptr;
+        audioDevice_ = nullptr;
+    }
+    audioRemainder_.clear();
+}
+
+void SpeechTranscriptionManager::setError(const QString &message)
+{
+    status_ = "error";
+    lastError_ = message;
+    stopCapture();
+    if (process_ && process_->state() != QProcess::NotRunning) {
+        process_->closeWriteChannel();
+    }
+    emit statusChanged(status_, lastError_);
 }
 
 bool SpeechTranscriptionManager::isRunning() const
@@ -135,8 +171,22 @@ QVariantMap SpeechTranscriptionManager::state() const
 void SpeechTranscriptionManager::captureAudio()
 {
     if (!audioDevice_ || !process_) return;
-    const QByteArray audio = audioDevice_->readAll();
-    if (!audio.isEmpty()) process_->write(audio);
+    audioRemainder_.append(audioDevice_->readAll());
+    const int frameBytes =
+        audioFormat_.bytesPerSample() * audioFormat_.channelCount();
+    if (frameBytes <= 0) return;
+    const qsizetype completeBytes =
+        audioRemainder_.size() - audioRemainder_.size() % frameBytes;
+    if (completeBytes == 0) return;
+
+    const QByteArray input = audioRemainder_.left(completeBytes);
+    audioRemainder_.remove(0, completeBytes);
+    QByteArray linear16;
+    if (!convertSpeechAudioToLinear16(audioFormat_, input, &linear16)) {
+        setError("Format audio mikrofon tidak dapat dikonversi.");
+        return;
+    }
+    if (!linear16.isEmpty()) process_->write(linear16);
 }
 
 void SpeechTranscriptionManager::processOutput()
@@ -156,15 +206,16 @@ void SpeechTranscriptionManager::processOutput()
         if (type == "speech.caption") {
             emit captionReceived(message.toVariantMap());
         } else if (type == "speech.error") {
-            status_ = "error";
-            lastError_ = message.value("message").toString();
-            emit statusChanged(status_, lastError_);
+            setError(message.value("message").toString());
         } else if (type == "speech.started") {
             status_ = "recording";
             emit statusChanged(status_);
         } else if (type == "speech.stopped") {
-            status_ = "stopped";
-            emit statusChanged(status_);
+            if (status_ != "error") {
+                status_ = "stopped";
+                stopCapture();
+                emit statusChanged(status_);
+            }
         }
     }
 }

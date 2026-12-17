@@ -2,8 +2,15 @@ const WebSocket = require("ws");
 
 const apiKey = process.env.DEEPGRAM_API_KEY || "";
 const language = process.env.DEEPGRAM_LANGUAGE || "id";
+const sampleRate = Number(process.env.DEEPGRAM_SAMPLE_RATE || 16000);
+const channels = Number(process.env.DEEPGRAM_CHANNELS || 1);
 if (!apiKey) {
   process.stderr.write("DEEPGRAM_API_KEY is required\n");
+  process.exit(2);
+}
+if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 48000 ||
+    !Number.isInteger(channels) || channels < 1 || channels > 8) {
+  process.stderr.write("Unsupported PCM sample rate or channel count\n");
   process.exit(2);
 }
 
@@ -15,8 +22,8 @@ const url =
     interim_results: "true",
     smart_format: "true",
     encoding: "linear16",
-    sample_rate: "16000",
-    channels: "1"
+    sample_rate: String(sampleRate),
+    channels: String(channels)
   }).toString();
 
 const upstream = new WebSocket(url, {
@@ -24,7 +31,12 @@ const upstream = new WebSocket(url, {
 });
 
 let closed = false;
+let pendingAudio = [];
+let pendingAudioBytes = 0;
 upstream.on("open", () => {
+  for (const chunk of pendingAudio) upstream.send(chunk, { binary: true });
+  pendingAudio = [];
+  pendingAudioBytes = 0;
   process.stdout.write(JSON.stringify({ type: "speech.started", language }) + "\n");
 });
 upstream.on("message", (raw) => {
@@ -53,7 +65,20 @@ upstream.on("close", () => {
 });
 
 process.stdin.on("data", (chunk) => {
-  if (upstream.readyState === WebSocket.OPEN) upstream.send(chunk, { binary: true });
+  if (upstream.readyState === WebSocket.OPEN) {
+    upstream.send(chunk, { binary: true });
+    return;
+  }
+  pendingAudio.push(chunk);
+  pendingAudioBytes += chunk.length;
+  if (pendingAudioBytes > 2 * 1024 * 1024) {
+    process.stdout.write(JSON.stringify({
+      type: "speech.error",
+      message: "Deepgram belum siap menerima audio."
+    }) + "\n");
+    process.stdin.pause();
+    upstream.close();
+  }
 });
 process.stdin.on("end", () => {
   if (upstream.readyState === WebSocket.OPEN) {
