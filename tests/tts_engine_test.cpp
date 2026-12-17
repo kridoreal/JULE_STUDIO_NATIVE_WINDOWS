@@ -2,6 +2,8 @@
 
 #include <QtTest>
 
+#include <algorithm>
+
 class TtsEngineTest final : public QObject
 {
     Q_OBJECT
@@ -9,6 +11,7 @@ class TtsEngineTest final : public QObject
 private slots:
     void startsAnswersAndPauses();
     void awardsCorrectAnswers();
+    void capsRoundsAtTen();
 };
 
 void TtsEngineTest::startsAnswersAndPauses()
@@ -36,11 +39,39 @@ void TtsEngineTest::awardsCorrectAnswers()
     QVERIFY(answer.correct);
     QCOMPARE(answer.username, QString("viewer"));
     QCOMPARE(answer.answer, QString("SATE"));
+    const QVariantMap overlay = engine.overlayState();
+    QCOMPARE(overlay.value("mode").toString(), QString("tts"));
+    QCOMPARE(overlay.value("type").toString(), QString("tts_success"));
+    const QVariantList words = overlay.value("words").toList();
+    QVERIFY(std::any_of(words.cbegin(), words.cend(), [](const QVariant &entry) {
+        const QVariantMap word = entry.toMap();
+        return word.value("answer").toString() == QString("SATE") &&
+               word.value("solved").toBool();
+    }));
+    QVERIFY(std::none_of(words.cbegin(), words.cend(), [](const QVariant &entry) {
+        return !entry.toMap().value("solved").toBool() &&
+               entry.toMap().contains("answer");
+    }));
     const QVariantList leaderboard =
         engine.publicState().value("leaderboard").toList();
     QVERIFY(!leaderboard.isEmpty());
     QCOMPARE(leaderboard.first().toMap().value("username").toString(),
              QString("viewer"));
+}
+
+void TtsEngineTest::capsRoundsAtTen()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.start("makanan indonesia").success);
+    for (int round = 1; round < 10; ++round) {
+        QVERIFY(engine.nextRound().success);
+    }
+    QCOMPARE(engine.publicState().value("round").toInt(), 10);
+    const auto limit = engine.nextRound();
+    QVERIFY(!limit.success);
+    QCOMPARE(limit.reason, QString("tts_round_limit"));
+    QCOMPARE(engine.publicState().value("round").toInt(), 10);
+    QVERIFY(engine.stop().success);
 }
 
 QTEST_GUILESS_MAIN(TtsEngineTest)

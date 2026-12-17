@@ -4055,8 +4055,7 @@ QVariantMap LocalCompatibilityServer::currentOverlayState() const
     } else if (quizEngine_ && quizEngine_->hasVisibleState()) {
         state = quizEngine_->publicState();
     } else if (ttsEngine_.isActive()) {
-        state = ttsEngine_.publicState();
-        state.insert("mode", QStringLiteral("tts"));
+        state = ttsEngine_.overlayState();
     } else {
         state = gameEngine_.publicState();
         if (historyStore_) {

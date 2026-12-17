@@ -874,6 +874,9 @@ void LocalCompatibilityServerTest::ttsConsumesSimulatedChatAndPublishesOverlaySt
     const QJsonObject overlay =
         QJsonDocument::fromJson(responseBody(state)).object();
     QCOMPARE(overlay.value("mode").toString(), QString("tts"));
+    QCOMPARE(overlay.value("type").toString(), QString("tts_success"));
+    QVERIFY(overlay.value("words").isArray());
+    QVERIFY(!overlay.value("words").toArray().isEmpty());
     QCOMPARE(overlay.value("leaderboard").toArray().first().toObject()
                  .value("username").toString(),
              QString("viewer-tts"));

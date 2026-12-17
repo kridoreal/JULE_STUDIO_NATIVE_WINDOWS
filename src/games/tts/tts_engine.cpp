@@ -32,6 +32,8 @@ const QHash<QString, QVariantList> kThemeWords = {
     }},
 };
 
+constexpr int kTotalRounds = 10;
+
 QString normalizeText(const QString &value)
 {
     QString result = value.trimmed().toUpper();
@@ -60,7 +62,9 @@ TtsOperation TtsEngine::start(const QString &theme)
     status_ = "round_playing";
     round_ = 1;
     leaderboardScores_.clear();
+    leaderboardSolved_.clear();
     leaderboard_.clear();
+    lastWinner_.clear();
     beginRound();
     emit stateChanged();
     return {true, {}, "Game TTS dimulai."};
@@ -76,6 +80,7 @@ TtsOperation TtsEngine::stop()
     paused_ = false;
     status_ = "idle";
     answers_.clear();
+    lastWinner_.clear();
     emit stateChanged();
     return {true, {}, "Game TTS dihentikan."};
 }
@@ -109,6 +114,9 @@ TtsOperation TtsEngine::nextRound()
     if (!active_) {
         return {false, "tts_not_active", "Game TTS tidak aktif."};
     }
+    if (round_ >= kTotalRounds) {
+        return {false, "tts_round_limit", "Semua ronde TTS telah dimainkan."};
+    }
     ++round_;
     beginRound();
     emit stateChanged();
@@ -132,18 +140,33 @@ TtsAnswerResult TtsEngine::processChatAnswer(
         const int points = answer.value("points").toInt();
         answer.insert("solved", true);
         answer.insert("solvedBy", username);
+        QString wordId;
         for (qsizetype index = 0; index < answers_.size(); ++index) {
             if (answers_.at(index).toMap().value("answer").toString() == expected) {
                 answers_[index] = answer;
+                wordId = QStringLiteral("r%1-w%2").arg(round_).arg(index + 1);
                 break;
             }
         }
         const int score = leaderboardScores_.value(username, 0) + points;
         leaderboardScores_.insert(username, score);
+        leaderboardSolved_.insert(username, leaderboardSolved_.value(username, 0) + 1);
+        lastWinner_ = {
+            {"username", username},
+            {"answer", expected},
+            {"points", points},
+            {"round", round_},
+            {"wordId", wordId}
+        };
         QVariantList entries;
         for (auto it = leaderboardScores_.constBegin();
              it != leaderboardScores_.constEnd(); ++it) {
-            entries.push_back(QVariantMap{{"username", it.key()}, {"points", it.value()}});
+            entries.push_back(QVariantMap{
+                {"username", it.key()},
+                {"points", it.value()},
+                {"totalPoints", it.value()},
+                {"solved", leaderboardSolved_.value(it.key(), 0)}
+            });
         }
         std::sort(entries.begin(), entries.end(), [](const QVariant &left, const QVariant &right) {
             return left.toMap().value("points").toInt() >
@@ -171,7 +194,69 @@ QVariantMap TtsEngine::publicState() const
         {"round", round_},
         {"secondsRemaining", secondsRemaining_},
         {"answers", answers_},
-        {"leaderboard", leaderboard_}
+        {"leaderboard", leaderboard_},
+        {"lastWinner", lastWinner_}
+    };
+}
+
+QVariantMap TtsEngine::overlayState() const
+{
+    const bool revealAnswers = status_ == "round_complete";
+    QVariantList words;
+    words.reserve(answers_.size());
+    int number = 0;
+    int solvedCount = 0;
+    for (const QVariant &entry : answers_) {
+        QVariantMap word = entry.toMap();
+        const QString answer = word.value("answer").toString();
+        const bool solved = word.value("solved").toBool();
+        ++number;
+        if (solved) ++solvedCount;
+        QVariantMap publicWord{
+            {"wordId", QStringLiteral("r%1-w%2").arg(round_).arg(number)},
+            {"number", number},
+            {"direction", number % 2 == 0 ? QStringLiteral("down") : QStringLiteral("across")},
+            {"length", answer.size()},
+            {"clue", word.value("clue")},
+            {"points", word.value("points")},
+            {"solved", solved},
+            {"solvedBy", word.value("solvedBy")}
+        };
+        if (solved || revealAnswers) publicWord.insert("answer", answer);
+        words.push_back(publicWord);
+    }
+
+    QString type = QStringLiteral("tts_round");
+    if (status_ == "paused") type = QStringLiteral("tts_paused");
+    else if (status_ == "round_complete") type = QStringLiteral("tts_round_complete");
+    else if (!lastWinner_.isEmpty()) type = QStringLiteral("tts_success");
+
+    return {
+        {"mode", QStringLiteral("tts")},
+        {"type", type},
+        {"status", status_},
+        {"title", QStringLiteral("JULE TTS")},
+        {"theme", theme_},
+        {"round", round_},
+        {"totalRounds", kTotalRounds},
+        {"difficulty", round_ <= 3 ? QStringLiteral("EASY")
+                                     : round_ <= 6 ? QStringLiteral("MEDIUM")
+                                                   : QStringLiteral("HARD")},
+        {"words", words},
+        {"grid", QVariant()},
+        {"sharedLetters", QString()},
+        {"solvedCount", solvedCount},
+        {"totalWords", words.size()},
+        {"leaderboard", leaderboard_},
+        {"lastWinner", lastWinner_},
+        {"answer", lastWinner_.value("answer")},
+        {"solvedBy", lastWinner_.value("username")},
+        {"points", lastWinner_.value("points")},
+        {"roundExpired", revealAnswers},
+        {"timer", secondsRemaining_},
+        {"roundDuration", 300},
+        {"pausedPhase", status_ == "paused" ? QStringLiteral("round_playing") : QString()},
+        {"statusMessage", QStringLiteral("Jawab kata berdasarkan petunjuk di live chat.")}
     };
 }
 
@@ -189,6 +274,7 @@ void TtsEngine::onTick()
 void TtsEngine::beginRound()
 {
     answers_.clear();
+    lastWinner_.clear();
     const QVariantList words = selectWords(theme_);
     for (const QVariant &entry : words) {
         QVariantMap word = entry.toMap();

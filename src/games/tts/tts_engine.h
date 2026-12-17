@@ -40,6 +40,7 @@ public:
 
     bool isActive() const;
     QVariantMap publicState() const;
+    QVariantMap overlayState() const;
 
 signals:
     void stateChanged();
@@ -62,6 +63,8 @@ private:
     QVariantList answers_;
     QVariantList leaderboard_;
     QHash<QString, int> leaderboardScores_;
+    QHash<QString, int> leaderboardSolved_;
+    QVariantMap lastWinner_;
     QTimer timer_;
 };
 
