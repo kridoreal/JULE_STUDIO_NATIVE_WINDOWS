@@ -30,6 +30,9 @@ bool LiveBridgeManager::start(const QString &platform, const QString &target)
         return false;
     }
     stop();
+    platform_ = platform;
+    status_ = "starting";
+    lastError_.clear();
 
     process_ = new QProcess(this);
     connect(process_, &QProcess::readyReadStandardOutput, this,
@@ -44,13 +47,17 @@ bool LiveBridgeManager::start(const QString &platform, const QString &target)
     });
     connect(process_, &QProcess::errorOccurred, this,
             [this](QProcess::ProcessError) {
-        emit errorOccurred(QString(), "Live bridge Node.js tidak dapat dijalankan.");
+        status_ = "error";
+        lastError_ = "Live bridge Node.js tidak dapat dijalankan.";
+        emit errorOccurred(platform_, lastError_);
     });
     const QString script = QDir(QCoreApplication::applicationDirPath())
         .filePath("live-sidecar/live_bridge.js");
     process_->start("node", {script});
     if (!process_->waitForStarted(5000)) {
-        emit errorOccurred(platform, "Node.js tidak tersedia atau live bridge gagal dimulai.");
+        status_ = "error";
+        lastError_ = "Node.js tidak tersedia atau live bridge gagal dimulai.";
+        emit errorOccurred(platform_, lastError_);
         stop();
         return false;
     }
@@ -78,12 +85,28 @@ void LiveBridgeManager::stop()
         process_->deleteLater();
         process_ = nullptr;
     }
+    if (status_ != "error") status_ = "idle";
     outputBuffer_.clear();
 }
 
 bool LiveBridgeManager::isRunning() const
 {
     return process_ && process_->state() != QProcess::NotRunning;
+}
+
+QString LiveBridgeManager::platform() const
+{
+    return platform_;
+}
+
+QString LiveBridgeManager::status() const
+{
+    return status_;
+}
+
+QString LiveBridgeManager::lastError() const
+{
+    return lastError_;
 }
 
 void LiveBridgeManager::processOutput()
@@ -104,10 +127,17 @@ void LiveBridgeManager::processOutput()
         const QVariantMap payload =
             message.value("payload").toObject().toVariantMap();
         emit eventReceived(type, payload);
+        if (type == "live-status") {
+            status_ = payload.value("connected").toBool()
+                ? "connected"
+                : "disconnected";
+        }
         if (type == "live-error") {
+            status_ = "error";
+            lastError_ = payload.value("message").toString();
             emit errorOccurred(
                 payload.value("platform").toString(),
-                payload.value("message").toString());
+                lastError_);
         }
     }
 }

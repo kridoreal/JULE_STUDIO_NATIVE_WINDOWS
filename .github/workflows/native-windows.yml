@@ -49,6 +49,9 @@ jobs:
       - name: Install live sidecar dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Check live sidecar syntax
+        run: node --check live-sidecar/live_bridge.js
+
       - name: Copy live sidecar dependencies
         run: Copy-Item -Recurse -Force node_modules live-sidecar/node_modules
 

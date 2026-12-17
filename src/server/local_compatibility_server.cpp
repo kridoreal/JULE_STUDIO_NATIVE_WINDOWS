@@ -2128,7 +2128,10 @@ void LocalCompatibilityServer::serveLiveState(
 {
     respondJson(socket, 200, {
         {"success", true},
-        {"running", liveBridgeManager_.isRunning()}
+        {"running", liveBridgeManager_.isRunning()},
+        {"platform", liveBridgeManager_.platform()},
+        {"status", liveBridgeManager_.status()},
+        {"error", liveBridgeManager_.lastError()}
     }, headOnly);
 }
 
