@@ -1,10 +1,14 @@
 #include "games/tts/tts_engine.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMetaObject>
 #include <QSet>
 #include <QtTest>
 
 #include <algorithm>
+#include <stdexcept>
 
 class TtsEngineTest final : public QObject
 {
@@ -22,6 +26,7 @@ private slots:
     void preferredThemeCanSkipCommunityVoting();
     void regeneratesOnlyUnsolvedRounds();
     void resetClearsSessionState();
+    void parsesAndValidatesAiPuzzles();
     void solvingAllWordsClosesRound();
     void roundTimeoutRevealsAnswers();
 };
@@ -346,6 +351,72 @@ void TtsEngineTest::resetClearsSessionState()
     QVERIFY(engine.publicState().value("answers").toList().isEmpty());
     QVERIFY(engine.publicState().value("leaderboard").toList().isEmpty());
     QVERIFY(engine.reset().success);
+}
+
+void TtsEngineTest::parsesAndValidatesAiPuzzles()
+{
+    const QJsonObject puzzle{
+        {"letters", "AEIMNORSTU"},
+        {"words", QJsonArray{
+            QJsonObject{{"word", "MANIS"}, {"clue", "Gabungan rasa gula."}},
+            QJsonObject{{"word", "SENAM"}, {"clue", "Olahraga pagi."}},
+            QJsonObject{{"word", "MATERI"}, {"clue", "Bahan pelajaran."}},
+            QJsonObject{{"word", "SERAT"}, {"clue", "Bagian pada buah."}},
+            QJsonObject{{"word", "SATU"}, {"clue", "Angka selepas nol."}},
+            QJsonObject{{"word", "TIRAM"}, {"clue", "Hewan laut bercangkang."}},
+            QJsonObject{{"word", "SENIOR"}, {"clue", "SENIOR adalah tingkat lanjut."}},
+            QJsonObject{{"word", "MATERI"}, {"clue", "Duplikat."}},
+            QJsonObject{{"word", "TIDAKADA"}, {"clue", "Tidak dapat dibuat."}}
+        }}
+    };
+    const QString puzzleText = QString::fromUtf8(
+        QJsonDocument(puzzle).toJson(QJsonDocument::Compact));
+    const QJsonObject response{
+        {"candidates", QJsonArray{
+            QJsonObject{{"content", QJsonObject{
+                {"parts", QJsonArray{
+                    QJsonObject{{"text", puzzleText}}
+                }}
+            }}}
+        }}
+    };
+    const QVariantMap parsed = jule::games::TtsEngine::parseAiPuzzleResponse(
+        QJsonDocument(response).toJson(QJsonDocument::Compact),
+        {"TIRAM"},
+        5);
+    QCOMPARE(parsed.value("letters").toString(), QString("AEIMNORSTU"));
+    const QVariantList words = parsed.value("words").toList();
+    QCOMPARE(words.size(), 6);
+    for (const QVariant &entry : words) {
+        QVERIFY(entry.toMap().value("answer").toString() != QString("TIRAM"));
+    }
+    const auto senior = std::find_if(
+        words.cbegin(), words.cend(), [](const QVariant &entry) {
+            return entry.toMap().value("answer").toString() ==
+                   QString("SENIOR");
+        });
+    QVERIFY(senior != words.cend());
+    QVERIFY(senior->toMap().value("clue").toString().isEmpty());
+
+    QJsonObject invalidPuzzle = puzzle;
+    invalidPuzzle.insert("letters", "ABC");
+    const QJsonObject invalidResponse{
+        {"candidates", QJsonArray{
+            QJsonObject{{"content", QJsonObject{
+                {"parts", QJsonArray{
+                    QJsonObject{{"text", QString::fromUtf8(
+                        QJsonDocument(invalidPuzzle)
+                            .toJson(QJsonDocument::Compact))}}
+                }}
+            }}}
+        }}
+    };
+    QVERIFY_EXCEPTION_THROWN(
+        jule::games::TtsEngine::parseAiPuzzleResponse(
+            QJsonDocument(invalidResponse).toJson(QJsonDocument::Compact),
+            {},
+            5),
+        std::runtime_error);
 }
 
 void TtsEngineTest::solvingAllWordsClosesRound()

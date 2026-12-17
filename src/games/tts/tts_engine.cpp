@@ -1,10 +1,18 @@
 #include "tts_engine.h"
 
+#include <QDebug>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QMetaType>
+#include <QNetworkRequest>
 #include <QPair>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QTimer>
+#include <QUrl>
 #include <QVector>
 
 #include <algorithm>
@@ -95,6 +103,7 @@ const QHash<QString, QVariantList> kThemeWords = {
 constexpr int kTotalRounds = 10;
 constexpr int kThemeTransitionMs = 3000;
 constexpr int kCompletionDisplayMs = 10000;
+constexpr qsizetype kMaximumAiResponseBytes = 512 * 1024;
 const QStringList kThemeOrder = {
     QStringLiteral("dunia anime"),
     QStringLiteral("makanan indonesia"),
@@ -206,6 +215,46 @@ bool canBuildAnswer(const QString &answer, const QString &rack)
         if (it.value() > rackCounts.value(it.key())) return false;
     }
     return !answerCounts.isEmpty();
+}
+
+QString normalizedAiWord(const QString &value)
+{
+    const QString text = value.trimmed();
+    if (!QRegularExpression(QStringLiteral("^\\p{L}+$"))
+             .match(text).hasMatch()) {
+        return {};
+    }
+    QString normalized = text.normalized(QString::NormalizationForm_KD).toUpper();
+    normalized.remove(QRegularExpression(QStringLiteral("[^A-Z]")));
+    return normalized;
+}
+
+QString scrambleRack(QString rack)
+{
+    QVector<QChar> letters;
+    letters.reserve(rack.size());
+    for (const QChar letter : rack) letters.push_back(letter);
+    const QString original = rack;
+    for (qsizetype index = letters.size() - 1; index > 0; --index) {
+        const qsizetype selected = QRandomGenerator::global()->bounded(
+            static_cast<quint32>(index + 1));
+        letters.swapItemsAt(index, selected);
+    }
+    rack.clear();
+    for (const QChar letter : letters) rack.append(letter);
+    if (rack.size() > 1 && rack == original) {
+        rack.append(rack.front());
+        rack.remove(0, 1);
+    }
+    return rack;
+}
+
+bool sharesLetter(const QString &first, const QString &second)
+{
+    for (const QChar letter : first) {
+        if (second.contains(letter)) return true;
+    }
+    return false;
 }
 
 struct CrosswordCell
@@ -533,6 +582,124 @@ TtsEngine::TtsEngine(QObject *parent)
     });
 }
 
+void TtsEngine::setGeminiCredentials(
+    const QString &apiKey,
+    const QString &model)
+{
+    geminiApiKey_ = apiKey.trimmed();
+    geminiModel_ = model.trimmed();
+}
+
+QVariantMap TtsEngine::parseAiPuzzleResponse(
+    const QByteArray &responseBody,
+    const QStringList &excludedAnswers,
+    int requiredWordCount)
+{
+    const auto fail = [](const char *message) -> void {
+        throw std::runtime_error(message);
+    };
+    if (responseBody.isEmpty() ||
+        responseBody.size() > kMaximumAiResponseBytes ||
+        requiredWordCount < 5 || requiredWordCount > 8) {
+        fail("Gemini TTS puzzle response is empty or outside limits.");
+    }
+
+    QJsonParseError responseError;
+    const QJsonDocument response =
+        QJsonDocument::fromJson(responseBody, &responseError);
+    if (responseError.error != QJsonParseError::NoError ||
+        !response.isObject()) {
+        fail("Gemini TTS response is not valid JSON.");
+    }
+    const QJsonArray candidates =
+        response.object().value("candidates").toArray();
+    if (candidates.isEmpty()) {
+        fail("Gemini did not return a TTS puzzle candidate.");
+    }
+    QString output;
+    const QJsonArray parts = candidates.first().toObject()
+        .value("content").toObject().value("parts").toArray();
+    for (const QJsonValue &part : parts) {
+        if (part.isObject()) output += part.toObject().value("text").toString();
+    }
+    output.remove(QRegularExpression(
+        QStringLiteral("```(?:json)?"),
+        QRegularExpression::CaseInsensitiveOption));
+    const qsizetype objectStart = output.indexOf(QLatin1Char('{'));
+    const qsizetype objectEnd = output.lastIndexOf(QLatin1Char('}'));
+    if (objectStart < 0 || objectEnd < objectStart) {
+        fail("Gemini output does not contain a puzzle object.");
+    }
+
+    QJsonParseError puzzleError;
+    const QJsonDocument puzzleDocument = QJsonDocument::fromJson(
+        output.mid(objectStart, objectEnd - objectStart + 1).toUtf8(),
+        &puzzleError);
+    if (puzzleError.error != QJsonParseError::NoError ||
+        !puzzleDocument.isObject()) {
+        fail("Gemini TTS puzzle object is invalid.");
+    }
+    const QJsonObject puzzle = puzzleDocument.object();
+    const QString rawRack = puzzle.value("letters").toString().trimmed();
+    const QString rack = normalizedAiWord(rawRack);
+    if (rack.size() < 4 || rack.size() > 10) {
+        fail("Gemini TTS rack must contain 4 to 10 letters.");
+    }
+
+    QSet<QString> excluded;
+    for (const QString &answer : excludedAnswers) {
+        const QString normalized = normalizedAiWord(answer);
+        if (!normalized.isEmpty()) excluded.insert(normalized);
+    }
+    QSet<QString> seen;
+    QVariantList words;
+    const QRegularExpression htmlTag(QStringLiteral("<[^>]*>"));
+    const QRegularExpression controls(QStringLiteral("[\\x00-\\x1F\\x7F]"));
+    for (const QJsonValue &value : puzzle.value("words").toArray()) {
+        QString rawAnswer;
+        QString clue;
+        if (value.isString()) {
+            rawAnswer = value.toString();
+        } else if (value.isObject()) {
+            const QJsonObject word = value.toObject();
+            rawAnswer = word.value("word").toString();
+            if (rawAnswer.isEmpty()) rawAnswer = word.value("answer").toString();
+            clue = word.value("clue").toString();
+        } else {
+            continue;
+        }
+
+        const QString answer = normalizedAiWord(rawAnswer);
+        if (answer.size() < 3 || answer.size() > rack.size() ||
+            seen.contains(answer) || excluded.contains(answer) ||
+            !canBuildAnswer(answer, rack)) {
+            continue;
+        }
+
+        clue.replace(htmlTag, QStringLiteral(" "));
+        clue.replace(controls, QStringLiteral(" "));
+        clue = clue.simplified();
+        if (clue.size() > 120) clue.truncate(120);
+        QString normalizedClue = clue.toUpper();
+        normalizedClue.remove(QRegularExpression(QStringLiteral("[^A-Z]")));
+        if (normalizedClue.contains(answer)) clue.clear();
+
+        seen.insert(answer);
+        words.push_back(QVariantMap{
+            {"answer", answer},
+            {"clue", clue}
+        });
+        if (words.size() >= 48) break;
+    }
+    if (words.size() < requiredWordCount) {
+        fail("Gemini returned too few valid, unique TTS answers.");
+    }
+    return {
+        {"letters", rack},
+        {"words", words}
+    };
+}
+
 TtsOperation TtsEngine::start(const QString &theme)
 {
     if (active_) {
@@ -553,6 +720,7 @@ TtsOperation TtsEngine::start(const QString &theme)
     themeTally_.clear();
     active_ = true;
     paused_ = false;
+    pausedStatus_.clear();
     status_ = "round_playing";
     round_ = 1;
     leaderboardScores_.clear();
@@ -579,6 +747,7 @@ TtsOperation TtsEngine::startThemeSession()
     phaseTimer_.stop();
     active_ = true;
     paused_ = false;
+    pausedStatus_.clear();
     status_ = "theme_collecting";
     theme_.clear();
     themeSource_ = "community";
@@ -921,11 +1090,15 @@ TtsOperation TtsEngine::stop()
     if (!active_ && status_ != "completed") {
         return {false, "tts_not_active", "Game TTS tidak sedang berjalan."};
     }
+    cancelAiPuzzleRequest();
     timer_.stop();
     phaseTimer_.stop();
     completionTimer_.stop();
     active_ = false;
     paused_ = false;
+    pausedStatus_.clear();
+    geminiApiKey_.clear();
+    geminiModel_.clear();
     status_ = "idle";
     answers_.clear();
     sharedLetters_.clear();
@@ -937,11 +1110,15 @@ TtsOperation TtsEngine::stop()
 
 TtsOperation TtsEngine::reset()
 {
+    cancelAiPuzzleRequest();
     timer_.stop();
     phaseTimer_.stop();
     completionTimer_.stop();
     active_ = false;
     paused_ = false;
+    pausedStatus_.clear();
+    geminiApiKey_.clear();
+    geminiModel_.clear();
     status_ = "idle";
     theme_.clear();
     themeSource_.clear();
@@ -967,12 +1144,14 @@ TtsOperation TtsEngine::reset()
 
 TtsOperation TtsEngine::pause()
 {
-    if (!active_ || paused_ || status_ != "round_playing") {
+    if (!active_ || paused_ ||
+        (status_ != "round_playing" && status_ != "round_generating")) {
         return {false, "tts_cannot_pause", "Game TTS tidak dapat dijeda."};
     }
+    pausedStatus_ = status_;
     paused_ = true;
     status_ = "paused";
-    timer_.stop();
+    if (pausedStatus_ == "round_playing") timer_.stop();
     emit stateChanged();
     return {true, {}, "Game TTS dijeda."};
 }
@@ -983,8 +1162,9 @@ TtsOperation TtsEngine::resume()
         return {false, "tts_cannot_resume", "Game TTS tidak dijeda."};
     }
     paused_ = false;
-    status_ = "round_playing";
-    timer_.start();
+    status_ = pausedStatus_;
+    pausedStatus_.clear();
+    if (status_ == "round_playing") timer_.start();
     emit stateChanged();
     return {true, {}, "Game TTS dilanjutkan."};
 }
@@ -1056,6 +1236,9 @@ void TtsEngine::completeSession()
     phaseTimer_.stop();
     active_ = false;
     paused_ = false;
+    pausedStatus_.clear();
+    geminiApiKey_.clear();
+    geminiModel_.clear();
     status_ = "completed";
     completionTimer_.start(kCompletionDisplayMs);
     emit stateChanged();
@@ -1158,6 +1341,7 @@ QVariantMap TtsEngine::publicState() const
         {"secondsRemaining", secondsRemaining_},
         {"answers", answers_},
         {"sharedLetters", sharedLetters_},
+        {"roundWordSource", roundWordSource_},
         {"settings", settings_},
         {"leaderboard", leaderboard_},
         {"lastWinner", lastWinner_}
@@ -1168,6 +1352,24 @@ QVariantMap TtsEngine::overlayState() const
 {
     const int phaseSeconds =
         qMax(0, (phaseTimer_.remainingTime() + 999) / 1000);
+    if (status_ == "round_generating") {
+        return {
+            {"mode", QStringLiteral("tts")},
+            {"type", QStringLiteral("tts_round_generating")},
+            {"title", QStringLiteral("MENYIAPKAN CROSSWORD")},
+            {"status", status_},
+            {"theme", theme_},
+            {"round", round_},
+            {"totalRounds", kTotalRounds},
+            {"words", QVariantList{}},
+            {"grid", QVariant()},
+            {"sharedLetters", QString()},
+            {"timer", 0},
+            {"roundDuration", settings_.value("roundSeconds")},
+            {"roundWordSource", roundWordSource_},
+            {"statusMessage", roundStatusMessage_}
+        };
+    }
     if (status_ == "theme_collecting") {
         QVariantList suggestions;
         for (const QVariantMap &suggestion : suggestions_) {
@@ -1219,7 +1421,8 @@ QVariantMap TtsEngine::overlayState() const
             {"mode", QStringLiteral("tts")},
             {"type", QStringLiteral("tts_error")},
             {"error", QStringLiteral("Grid crossword tidak dapat dibuat untuk ronde ini.")},
-            {"status", status_}
+            {"status", status_},
+            {"statusMessage", roundStatusMessage_}
         };
     }
     if (status_ == "completed") {
@@ -1346,11 +1549,14 @@ QVariantMap TtsEngine::overlayState() const
         {"solvedBy", lastWinner_.value("username")},
         {"points", lastWinner_.value("points")},
         {"roundExpired", revealAnswers},
+        {"roundWordSource", roundWordSource_},
         {"timer", status_ == "round_transition" ? phaseSeconds : secondsRemaining_},
         {"roundDuration", settings_.value("roundSeconds")},
         {"transitionDuration", phaseSeconds},
         {"pausedPhase", status_ == "paused" ? QStringLiteral("round_playing") : QString()},
-        {"statusMessage", QStringLiteral("Jawab kata berdasarkan petunjuk di live chat.")}
+        {"statusMessage", roundStatusMessage_.isEmpty()
+             ? QStringLiteral("Jawab kata berdasarkan petunjuk di live chat.")
+             : roundStatusMessage_}
     };
 }
 
@@ -1370,20 +1576,51 @@ void TtsEngine::onTick()
 
 bool TtsEngine::beginRound()
 {
+    cancelAiPuzzleRequest();
     answers_.clear();
     grid_.clear();
     sharedLetters_.clear();
     lastWinner_.clear();
     roundExpired_ = false;
+    if (!geminiApiKey_.isEmpty() && !geminiModel_.isEmpty()) {
+        return requestAiPuzzle();
+    }
+    roundStatusMessage_ =
+        "AI TTS tidak dikonfigurasi; menggunakan bank kata lokal.";
+    return beginFallbackRound();
+}
+
+bool TtsEngine::beginFallbackRound()
+{
     const QVariantList words = selectWords(theme_);
-    if (words.size() != settings_.value("wordCount").toInt()) {
+    const QString rack = buildSharedLetterRack(words);
+    if (words.size() != settings_.value("wordCount").toInt() ||
+        rack.size() < 4 || rack.size() > 10) {
         timer_.stop();
         status_ = "round_error";
         return false;
     }
+    return installRound(words, rack, "bank");
+}
+
+bool TtsEngine::installRound(
+    const QVariantList &words,
+    const QString &rack,
+    const QString &source)
+{
+    answers_.clear();
+    grid_.clear();
+    sharedLetters_ = rack;
     for (qsizetype index = 0; index < words.size(); ++index) {
         const QVariant &entry = words.at(index);
         QVariantMap word = entry.toMap();
+        if (word.value("clue").toString().trimmed().isEmpty()) {
+            word.insert(
+                "clue",
+                QStringLiteral("Kata terkait tema %1 dengan %2 huruf.")
+                    .arg(theme_)
+                    .arg(word.value("answer").toString().size()));
+        }
         word.insert("wordId", QStringLiteral("r%1-w%2").arg(round_).arg(index + 1));
         word.insert("solved", false);
         const QString difficulty =
@@ -1398,7 +1635,6 @@ bool TtsEngine::beginRound()
             minimum, maximum + 1));
         answers_.push_back(word);
     }
-    sharedLetters_ = buildSharedLetterRack(answers_);
     if (sharedLetters_.size() < 4 || sharedLetters_.size() > 10 ||
         std::any_of(
             answers_.cbegin(),
@@ -1417,6 +1653,7 @@ bool TtsEngine::beginRound()
         status_ = "round_error";
         return false;
     }
+    roundWordSource_ = source;
     for (const QVariant &entry : answers_) {
         usedAnswers_.insert(entry.toMap().value("answer").toString());
     }
@@ -1424,6 +1661,182 @@ bool TtsEngine::beginRound()
     status_ = "round_playing";
     timer_.start();
     return true;
+}
+
+bool TtsEngine::requestAiPuzzle()
+{
+    const int wordCount = settings_.value("wordCount").toInt();
+    QStringList excludedAnswers;
+    excludedAnswers.reserve(usedAnswers_.size());
+    for (const QString &answer : usedAnswers_) {
+        excludedAnswers.push_back(answer);
+        if (excludedAnswers.size() == 100) break;
+    }
+    const QString prompt = QStringLiteral(
+        "Buat satu puzzle crossword untuk game susun kata berbahasa Indonesia.\n"
+        "Tema: \"%1\"; ronde: %2.\n"
+        "Pilih minimal 20 kata; game akan memakai %4 kata dari daftar.\n"
+        "Pilih rak bersama 4 sampai 10 huruf A-Z, termasuk jumlah huruf berulang.\n"
+        "Buat sedikitnya 20 kata target berbeda yang relevan dengan tema. "
+        "Setiap kata panjangnya 3 sampai jumlah huruf rak dan dapat disusun "
+        "dari rak tanpa memakai huruf melebihi jumlahnya.\n"
+        "Kata tidak boleh mengulang jawaban yang telah dipakai: %3.\n"
+        "Gunakan kata yang dikenal luas; hindari kata rekaan, singkatan, "
+        "nama tidak umum, dan frasa.\n"
+        "Buat petunjuk pendek berbahasa Indonesia tanpa jawaban atau variasi "
+        "ejaannya. Keluarkan hanya JSON: "
+        "{\"letters\":\"HURUFRACK\",\"words\":["
+        "{\"word\":\"KATA\",\"clue\":\"Petunjuk\"}]}.")
+        .arg(theme_)
+        .arg(round_)
+        .arg(excludedAnswers.join(QStringLiteral(", ")))
+        .arg(wordCount);
+    const QString encodedModel = QString::fromLatin1(
+        QUrl::toPercentEncoding(geminiModel_));
+    const QUrl endpoint(QStringLiteral(
+        "https://generativelanguage.googleapis.com/v1beta/models/%1:generateContent")
+            .arg(encodedModel));
+    QNetworkRequest request(endpoint);
+    request.setHeader(QNetworkRequest::ContentTypeHeader,
+                      QStringLiteral("application/json"));
+    request.setAttribute(
+        QNetworkRequest::RedirectPolicyAttribute,
+        QNetworkRequest::ManualRedirectPolicy);
+    request.setRawHeader("x-goog-api-key", geminiApiKey_.toUtf8());
+    const QJsonObject requestBody{
+        {"contents", QJsonArray{
+            QJsonObject{{"parts", QJsonArray{
+                QJsonObject{{"text", prompt}}
+            }}}
+        }},
+        {"generationConfig", QJsonObject{
+            {"temperature", 0.55},
+            {"topP", 0.85},
+            {"maxOutputTokens", 1800}
+        }}
+    };
+    roundStatusMessage_ = "AI sedang menyusun puzzle dan memeriksa jawaban.";
+    status_ = "round_generating";
+    roundWordSource_ = "ai";
+    const quint64 generationId = roundGenerationId_;
+    roundGenerationReply_ = networkAccessManager_.post(
+        request, QJsonDocument(requestBody).toJson(QJsonDocument::Compact));
+    QNetworkReply *reply = roundGenerationReply_;
+    QTimer::singleShot(60000, reply, [reply] {
+        if (reply->isRunning()) reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generationId] {
+        finishAiPuzzleRequest(reply, generationId);
+    });
+    return true;
+}
+
+void TtsEngine::finishAiPuzzleRequest(
+    QNetworkReply *reply,
+    quint64 generationId)
+{
+    if (roundGenerationReply_ != reply) {
+        reply->deleteLater();
+        return;
+    }
+    roundGenerationReply_ = nullptr;
+    if (generationId != roundGenerationId_ || !active_) {
+        reply->deleteLater();
+        return;
+    }
+
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QString networkErrorText = reply->errorString();
+    const QByteArray responseBody = reply->readAll();
+    reply->deleteLater();
+    try {
+        if (networkError != QNetworkReply::NoError) {
+            throw std::runtime_error(
+                QStringLiteral("Gemini request failed: %1")
+                    .arg(networkErrorText).toStdString());
+        }
+        const QVariantMap puzzle = parseAiPuzzleResponse(
+            responseBody,
+            [&] {
+                QStringList excluded;
+                for (const QString &answer : usedAnswers_) {
+                    excluded.push_back(answer);
+                    if (excluded.size() == 100) break;
+                }
+                return excluded;
+            }(),
+            settings_.value("wordCount").toInt());
+        const QVariantList words = selectAiWords(
+            puzzle.value("words").toList());
+        if (words.size() != settings_.value("wordCount").toInt() ||
+            !installRound(
+                words,
+                scrambleRack(puzzle.value("letters").toString()),
+                "ai")) {
+            throw std::runtime_error(
+                "Gemini puzzle could not form a valid crossword.");
+        }
+        roundStatusMessage_ =
+            "Puzzle dibuat AI dan diperiksa sebelum dimainkan.";
+        if (paused_) {
+            timer_.stop();
+            status_ = "paused";
+            pausedStatus_ = "round_playing";
+        }
+    } catch (const std::exception &error) {
+        qWarning() << "TTS AI generation failed; using local word bank:"
+                   << error.what();
+        roundStatusMessage_ =
+            "AI tidak menghasilkan puzzle valid; menggunakan bank lokal.";
+        if (!beginFallbackRound()) {
+            roundStatusMessage_ =
+                "AI dan bank lokal tidak dapat membuat puzzle valid.";
+        } else if (paused_) {
+            timer_.stop();
+            status_ = "paused";
+            pausedStatus_ = "round_playing";
+        }
+    }
+    emit stateChanged();
+}
+
+void TtsEngine::cancelAiPuzzleRequest()
+{
+    ++roundGenerationId_;
+    if (!roundGenerationReply_) return;
+    QNetworkReply *reply = roundGenerationReply_;
+    roundGenerationReply_ = nullptr;
+    reply->abort();
+    reply->deleteLater();
+}
+
+QVariantList TtsEngine::selectAiWords(const QVariantList &candidates) const
+{
+    QVariantList selected;
+    QSet<QString> selectedAnswers;
+    const int requestedCount = settings_.value("wordCount").toInt();
+    for (const QVariant &entry : candidates) {
+        const QVariantMap word = entry.toMap();
+        const QString answer = word.value("answer").toString();
+        if (answer.isEmpty() || usedAnswers_.contains(answer) ||
+            selectedAnswers.contains(answer)) {
+            continue;
+        }
+        bool intersects = selected.isEmpty();
+        for (const QVariant &selectedEntry : selected) {
+            if (sharesLetter(
+                    answer,
+                    selectedEntry.toMap().value("answer").toString())) {
+                intersects = true;
+                break;
+            }
+        }
+        if (!intersects) continue;
+        selected.push_back(word);
+        selectedAnswers.insert(answer);
+        if (selected.size() == requestedCount) break;
+    }
+    return selected;
 }
 
 QString TtsEngine::normalizedAnswer(const QString &value) const

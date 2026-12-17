@@ -1,7 +1,10 @@
 #pragma once
 
 #include <QHash>
+#include <QByteArray>
+#include <QNetworkAccessManager>
 #include <QObject>
+#include <QNetworkReply>
 #include <QSet>
 #include <QStringList>
 #include <QTimer>
@@ -34,6 +37,7 @@ public:
 
     TtsOperation start(const QString &theme = {});
     TtsOperation startThemeSession();
+    void setGeminiCredentials(const QString &apiKey, const QString &model);
     TtsOperation configureSettings(const QVariantMap &settings);
     TtsOperation finishThemeCollection();
     TtsOperation finishThemeVoting();
@@ -53,6 +57,10 @@ public:
     TtsAnswerResult processChatAnswer(
         const QString &username,
         const QString &message);
+    static QVariantMap parseAiPuzzleResponse(
+        const QByteArray &responseBody,
+        const QStringList &excludedAnswers = {},
+        int requiredWordCount = 5);
 
     bool isActive() const;
     bool hasVisibleState() const;
@@ -68,6 +76,15 @@ private slots:
 
 private:
     bool beginRound();
+    bool beginFallbackRound();
+    bool installRound(
+        const QVariantList &words,
+        const QString &rack,
+        const QString &source);
+    bool requestAiPuzzle();
+    void finishAiPuzzleRequest(QNetworkReply *reply, quint64 generationId);
+    void cancelAiPuzzleRequest();
+    QVariantList selectAiWords(const QVariantList &candidates) const;
     TtsOperation advanceRound();
     void completeSession();
     void beginThemeTransition(
@@ -82,6 +99,7 @@ private:
 
     bool active_ = false;
     bool paused_ = false;
+    QString pausedStatus_;
     QString status_ = "idle";
     QString theme_;
     QString themeSource_;
@@ -102,6 +120,13 @@ private:
     QHash<QString, int> leaderboardScores_;
     QHash<QString, int> leaderboardSolved_;
     QVariantMap lastWinner_;
+    QString geminiApiKey_;
+    QString geminiModel_;
+    QString roundWordSource_ = "bank";
+    QString roundStatusMessage_;
+    quint64 roundGenerationId_ = 0;
+    QNetworkAccessManager networkAccessManager_;
+    QNetworkReply *roundGenerationReply_ = nullptr;
     QTimer timer_;
     QTimer phaseTimer_;
     QTimer completionTimer_;

@@ -376,7 +376,11 @@ if(BUILD_TESTING)
         tests/tts_engine_test.cpp
     )
     target_include_directories(TtsEngineTests PRIVATE src)
-    target_link_libraries(TtsEngineTests PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(TtsEngineTests PRIVATE
+        Qt6::Core
+        Qt6::Network
+        Qt6::Test
+    )
     add_test(NAME TtsEngineTests COMMAND TtsEngineTests)
 
     qt_add_executable(InteractionWarEngineTests

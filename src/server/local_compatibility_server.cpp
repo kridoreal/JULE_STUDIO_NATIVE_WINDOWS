@@ -24,6 +24,7 @@
 #include <cmath>
 #include <exception>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -1077,6 +1078,31 @@ void LocalCompatibilityServer::dispatch(
                 input.value("action").toString().trimmed().toLower();
             games::TtsOperation result;
             if (action == "start") {
+                if (!ttsEngine_.isActive()) {
+                    std::optional<QString> geminiApiKey;
+                    try {
+                        if (credentialStore_) {
+                            geminiApiKey = credentialStore_->read(
+                                CredentialId::GeminiApiKey);
+                        }
+                    } catch (const std::exception &error) {
+                        qWarning() << "Could not read the TTS Gemini credential:"
+                                   << error.what();
+                        respondJson(socket, 503, {
+                            {"success", false},
+                            {"reason", QStringLiteral(
+                                "tts_gemini_credential_unavailable")},
+                            {"message", QStringLiteral(
+                                "Kredensial Gemini TTS tidak dapat dibaca dari Windows Credential Manager.")}
+                        });
+                        return;
+                    }
+                    ttsEngine_.setGeminiCredentials(
+                        geminiApiKey.value_or(QString()),
+                        settings_
+                            ? settings_->geminiModel
+                            : QStringLiteral("gemini-3.5-flash-lite"));
+                }
                 const QString theme = input.value("theme").toString().trimmed();
                 result = theme.isEmpty()
                     ? ttsEngine_.startThemeSession()
