@@ -12,6 +12,9 @@ private slots:
     void startsAnswersAndPauses();
     void awardsCorrectAnswers();
     void capsRoundsAtTen();
+    void collectsAndVotesForThemes();
+    void suppliesFiveWordsForEverySupportedTheme();
+    void hostCanSelectSupportedTheme();
 };
 
 void TtsEngineTest::startsAnswersAndPauses()
@@ -71,6 +74,74 @@ void TtsEngineTest::capsRoundsAtTen()
     QVERIFY(!limit.success);
     QCOMPARE(limit.reason, QString("tts_round_limit"));
     QCOMPARE(engine.publicState().value("round").toInt(), 10);
+    QVERIFY(engine.stop().success);
+}
+
+void TtsEngineTest::collectsAndVotesForThemes()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.startThemeSession().success);
+    QCOMPARE(engine.overlayState().value("type").toString(),
+             QString("tts_theme_collection"));
+    QVERIFY(engine.suggestTheme("viewer-1", "Viewer One", "tiktok", "anime"));
+    QVERIFY(!engine.suggestTheme("viewer-1", "Viewer One", "tiktok", "makanan"));
+    QVERIFY(!engine.suggestTheme("viewer-2", "Viewer Two", "youtube", "tema bebas"));
+    QVERIFY(engine.suggestTheme("viewer-2", "Viewer Two", "youtube", "makanan"));
+
+    QVERIFY(engine.finishThemeCollection().success);
+    QCOMPARE(engine.publicState().value("status").toString(), QString("voting"));
+    const QStringList options =
+        engine.publicState().value("themeOptions").toStringList();
+    QCOMPARE(options.size(), 4);
+    QVERIFY(engine.castThemeVote("viewer-1", "!vote 1"));
+    QVERIFY(engine.castThemeVote("viewer-1", QStringLiteral("2")));
+    QVERIFY(!engine.castThemeVote("viewer-2", "5"));
+    const QVariantMap tally = engine.overlayState().value("tally").toMap();
+    QCOMPARE(tally.value(options.at(0)).toInt(), 0);
+    QCOMPARE(tally.value(options.at(1)).toInt(), 1);
+
+    QVERIFY(engine.finishThemeVoting().success);
+    QCOMPARE(engine.overlayState().value("type").toString(),
+             QString("tts_theme_result"));
+    QCOMPARE(engine.overlayState().value("themeSource").toString(),
+             QString("community"));
+    QVERIFY(engine.stop().success);
+}
+
+void TtsEngineTest::suppliesFiveWordsForEverySupportedTheme()
+{
+    const QStringList themes = {
+        "dunia anime",
+        "makanan indonesia",
+        "hewan langka",
+        "teknologi masa depan",
+        "mitologi nusantara",
+        "dunia roblox",
+        "planet dan antariksa",
+        "legenda horor",
+        "game rpg",
+        "transportasi"
+    };
+    for (const QString &theme : themes) {
+        jule::games::TtsEngine engine;
+        const auto started = engine.start(theme);
+        QVERIFY2(started.success, qPrintable(theme));
+        QCOMPARE(engine.publicState().value("answers").toList().size(), 5);
+        QVERIFY(engine.stop().success);
+    }
+}
+
+void TtsEngineTest::hostCanSelectSupportedTheme()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.startThemeSession().success);
+    QVERIFY(engine.selectTheme("transport").success);
+    const QVariantMap overlay = engine.overlayState();
+    QCOMPARE(overlay.value("type").toString(), QString("tts_theme_result"));
+    QCOMPARE(overlay.value("theme").toString(), QString("transportasi"));
+    QCOMPARE(overlay.value("themeSource").toString(), QString("host"));
+    QCOMPARE(overlay.value("options").toStringList().first(),
+             QString("transportasi"));
     QVERIFY(engine.stop().success);
 }
 

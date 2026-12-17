@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -30,6 +32,16 @@ public:
     explicit TtsEngine(QObject *parent = nullptr);
 
     TtsOperation start(const QString &theme = {});
+    TtsOperation startThemeSession();
+    TtsOperation finishThemeCollection();
+    TtsOperation finishThemeVoting();
+    TtsOperation selectTheme(const QString &theme);
+    bool suggestTheme(
+        const QString &userId,
+        const QString &username,
+        const QString &platform,
+        const QString &message);
+    bool castThemeVote(const QString &userId, const QString &vote);
     TtsOperation stop();
     TtsOperation pause();
     TtsOperation resume();
@@ -50,6 +62,12 @@ private slots:
 
 private:
     void beginRound();
+    void beginThemeTransition(
+        const QString &theme,
+        const QStringList &winners,
+        const QVariantMap &tally,
+        const QString &source);
+    QVariantMap themeTally() const;
     QString normalizedAnswer(const QString &value) const;
     QVariantList selectWords(const QString &theme) const;
     static QString canonicalTheme(const QString &theme);
@@ -58,6 +76,12 @@ private:
     bool paused_ = false;
     QString status_ = "idle";
     QString theme_;
+    QString themeSource_;
+    QStringList themeOptions_;
+    QStringList themeWinners_;
+    QHash<QString, QVariantMap> suggestions_;
+    QHash<QString, int> themeVotes_;
+    QVariantMap themeTally_;
     int round_ = 0;
     int secondsRemaining_ = 0;
     QVariantList answers_;
@@ -66,6 +90,7 @@ private:
     QHash<QString, int> leaderboardSolved_;
     QVariantMap lastWinner_;
     QTimer timer_;
+    QTimer phaseTimer_;
 };
 
 } // namespace jule::games

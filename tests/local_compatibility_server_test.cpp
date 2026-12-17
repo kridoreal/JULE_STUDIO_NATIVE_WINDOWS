@@ -109,6 +109,7 @@ private slots:
     void acceptsFragmentedLargeRequestBodies();
     void startsSiapaAndRoutesSimulatedPlayerCommands();
     void quizConsumesSimulatedChatAndPublishesOverlayState();
+    void ttsCollectsThemeSuggestionsFromChat();
     void ttsConsumesSimulatedChatAndPublishesOverlayState();
     void votesFromChatAndPublishesResultsToOverlays();
     void streamsOverlayStateOverSse();
@@ -880,6 +881,60 @@ void LocalCompatibilityServerTest::ttsConsumesSimulatedChatAndPublishesOverlaySt
     QCOMPARE(overlay.value("leaderboard").toArray().first().toObject()
                  .value("username").toString(),
              QString("viewer-tts"));
+
+    const QByteArray stopped = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/tts/action",
+            R"({"action":"stop"})"));
+    QVERIFY(stopped.startsWith("HTTP/1.1 200 OK"));
+}
+
+void LocalCompatibilityServerTest::ttsCollectsThemeSuggestionsFromChat()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray started = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/tts/action",
+            R"({"action":"start"})"));
+    QVERIFY(started.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(QJsonDocument::fromJson(responseBody(started))
+        .object().value("success").toBool());
+
+    const QByteArray chat = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/bot/simulate-chat",
+            R"({"authorName":"viewer-theme","message":"anime"})"));
+    QVERIFY(chat.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject chatPayload =
+        QJsonDocument::fromJson(responseBody(chat)).object();
+    QCOMPARE(chatPayload.value("botProcessed").toBool(), true);
+    QCOMPARE(chatPayload.value("ttsAction").toObject()
+                 .value("accepted").toBool(),
+             true);
+
+    const QByteArray overlay = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/overlay"));
+    QVERIFY(overlay.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject overlayPayload =
+        QJsonDocument::fromJson(responseBody(overlay)).object();
+    QCOMPARE(overlayPayload.value("type").toString(),
+             QString("tts_theme_collection"));
+    QCOMPARE(overlayPayload.value("suggestionCount").toInt(), 1);
 
     const QByteArray stopped = sendRequest(
         server.port(),

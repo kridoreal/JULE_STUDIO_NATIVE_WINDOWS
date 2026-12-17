@@ -175,13 +175,28 @@ LocalCompatibilityServer::LocalCompatibilityServer(
                 {"timestamp", QDateTime::currentMSecsSinceEpoch()}
             };
             if (type == "chat" && ttsEngine_.isActive()) {
-                const games::TtsAnswerResult answer =
-                    ttsEngine_.processChatAnswer(authorName, message);
-                if (answer.correct) {
-                    item.insert("ttsAnswer", QVariantMap{
-                        {"answer", answer.answer},
-                        {"points", answer.points}
-                    });
+                const QString userId =
+                    platformUserId.isEmpty() ? authorName : platformUserId;
+                const QString userKey = userId.trimmed().isEmpty() ||
+                        authorName.isEmpty()
+                    ? QString()
+                    : platform + QLatin1Char(':') + userId;
+                const QString ttsStatus =
+                    ttsEngine_.publicState().value("status").toString();
+                if (ttsStatus == "theme_collecting") {
+                    item.insert("ttsThemeSuggestion", ttsEngine_.suggestTheme(
+                        userKey, authorName, platform, message));
+                } else if (ttsStatus == "voting") {
+                    item.insert("ttsVote", ttsEngine_.castThemeVote(userKey, message));
+                } else {
+                    const games::TtsAnswerResult answer =
+                        ttsEngine_.processChatAnswer(authorName, message);
+                    if (answer.correct) {
+                        item.insert("ttsAnswer", QVariantMap{
+                            {"answer", answer.answer},
+                            {"points", answer.points}
+                        });
+                    }
                 }
             }
             chatMessages_.push_back(item);
@@ -997,7 +1012,10 @@ void LocalCompatibilityServer::dispatch(
                 input.value("action").toString().trimmed().toLower();
             games::TtsOperation result;
             if (action == "start") {
-                result = ttsEngine_.start(input.value("theme").toString());
+                const QString theme = input.value("theme").toString().trimmed();
+                result = theme.isEmpty()
+                    ? ttsEngine_.startThemeSession()
+                    : ttsEngine_.start(theme);
             } else if (action == "stop") {
                 result = ttsEngine_.stop();
             } else if (action == "pause") {
@@ -1006,6 +1024,8 @@ void LocalCompatibilityServer::dispatch(
                 result = ttsEngine_.resume();
             } else if (action == "next") {
                 result = ttsEngine_.nextRound();
+            } else if (action == "select-theme") {
+                result = ttsEngine_.selectTheme(input.value("theme").toString());
             } else {
                 reject(socket, 400, "invalid_tts_action");
                 return;
@@ -2708,6 +2728,7 @@ void LocalCompatibilityServer::serveChatSimulation(
     games::QuizAnswerResult quizAnswer;
     games::TtsAnswerResult ttsAnswer;
     QVariantMap quizRewardUnavailable;
+    QVariantMap ttsAction;
     QVariantMap siapaAction;
     QVariantMap labirinAction;
     bool gameProcessed = false;
@@ -2800,9 +2821,23 @@ void LocalCompatibilityServer::serveChatSimulation(
         gameProcessed = true;
         quizAnswer = quizEngine_->checkAnswer(authorName, message);
     } else if (eventType == "chat" && ttsEngine_.isActive()) {
-        ttsAnswer = ttsEngine_.processChatAnswer(authorName, message);
-        if (ttsAnswer.correct) {
-            gameProcessed = true;
+        const QString ttsStatus =
+            ttsEngine_.publicState().value("status").toString();
+        const QString userKey =
+            platform + QLatin1Char(':') + effectivePlatformUserId;
+        if (ttsStatus == "theme_collecting") {
+            const bool accepted = ttsEngine_.suggestTheme(
+                userKey, authorName, platform, message);
+            gameProcessed = accepted;
+            ttsAction = {{"type", "theme_suggestion"}, {"accepted", accepted}};
+        } else if (ttsStatus == "voting") {
+            const bool accepted =
+                ttsEngine_.castThemeVote(userKey, message);
+            gameProcessed = accepted;
+            ttsAction = {{"type", "theme_vote"}, {"accepted", accepted}};
+        } else {
+            ttsAnswer = ttsEngine_.processChatAnswer(authorName, message);
+            if (ttsAnswer.correct) gameProcessed = true;
         }
     }
 
@@ -3230,6 +3265,9 @@ void LocalCompatibilityServer::serveChatSimulation(
             {"answer", ttsAnswer.answer},
             {"points", ttsAnswer.points}
         });
+    }
+    if (!ttsAction.isEmpty()) {
+        response.insert("ttsAction", ttsAction);
     }
     if (!siapaAction.isEmpty()) {
         response.insert("siapaAction", siapaAction);

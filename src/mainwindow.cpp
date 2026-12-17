@@ -392,7 +392,10 @@ QWidget *MainWindow::createTtsPage()
     auto *theme = new QComboBox(page);
     theme->addItems({
         tr("makanan indonesia"), tr("dunia anime"),
-        tr("hewan langka"), tr("teknologi masa depan")
+        tr("hewan langka"), tr("teknologi masa depan"),
+        tr("mitologi nusantara"), tr("dunia roblox"),
+        tr("planet dan antariksa"), tr("legenda horor"),
+        tr("game rpg"), tr("transportasi")
     });
     auto *status = new QLabel(tr("TTS belum dimulai."), page);
     status->setWordWrap(true);
@@ -405,11 +408,15 @@ QWidget *MainWindow::createTtsPage()
     layout->addLayout(form);
     auto *buttons = new QHBoxLayout();
     auto *start = new QPushButton(tr("Mulai"), page);
+    auto *startCommunity = new QPushButton(tr("Mulai tema komunitas"), page);
+    auto *selectTheme = new QPushButton(tr("Pilih tema sekarang"), page);
     auto *pause = new QPushButton(tr("Jeda"), page);
     auto *resume = new QPushButton(tr("Lanjut"), page);
     auto *next = new QPushButton(tr("Ronde berikut"), page);
     auto *stop = new QPushButton(tr("Hentikan"), page);
     buttons->addWidget(start);
+    buttons->addWidget(startCommunity);
+    buttons->addWidget(selectTheme);
     buttons->addWidget(pause);
     buttons->addWidget(resume);
     buttons->addWidget(next);
@@ -448,6 +455,12 @@ QWidget *MainWindow::createTtsPage()
     };
     connect(start, &QPushButton::clicked, this,
             [action, theme] { action("start", {{"theme", theme->currentText()}}); });
+    connect(startCommunity, &QPushButton::clicked, this,
+            [action] { action("start", {}); });
+    connect(selectTheme, &QPushButton::clicked, this,
+            [action, theme] {
+        action("select-theme", {{"theme", theme->currentText()}});
+    });
     connect(pause, &QPushButton::clicked, this,
             [action] { action("pause", {}); });
     connect(resume, &QPushButton::clicked, this,
