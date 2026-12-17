@@ -2081,6 +2081,7 @@ void LocalCompatibilityServer::serveChatSimulation(
     };
 
     games::QuizAnswerResult quizAnswer;
+    QVariantMap quizRewardUnavailable;
     QVariantMap siapaAction;
     QVariantMap labirinAction;
     bool gameProcessed = false;
@@ -2162,14 +2163,69 @@ void LocalCompatibilityServer::serveChatSimulation(
     QVariantMap throwablesCommand;
     QVariantMap hostedBalanceIdentity;
     QVariantMap hostedThrowIdentity;
+    QVariantMap hostedQuizIdentity;
     QString hostedThrowReservationId;
     QString hostedThrowTransactionId;
     QString hostedThrowEventId;
     QString hostedThrowDescription;
     QString hostedThrowIdempotencyKey;
+    QString hostedQuizEventId;
+    QString hostedQuizIdempotencyKey;
     int hostedThrowPrice = 0;
+    bool hostedQuizRewardRequested = false;
     bool hostedBalanceRequested = false;
     bool hostedThrowRequested = false;
+    if (quizAnswer.correct) {
+        const QString quizPointsPlatform = platform;
+        const QString quizPointsUserId = platformUserId.isEmpty() &&
+                quizPointsPlatform == QStringLiteral("simulasi")
+            ? username
+            : platformUserId;
+        if (!hostedCloudClient_) {
+            quizRewardUnavailable = {
+                {"success", false},
+                {"reason", "points_service_unavailable"},
+                {"message", "Hadiah poin Quiz belum dikirim karena layanan JULE Cloud tidak tersedia."}
+            };
+        } else if (quizPointsPlatform != QStringLiteral("youtube") &&
+                   quizPointsPlatform != QStringLiteral("tiktok") &&
+                   quizPointsPlatform != QStringLiteral("simulasi")) {
+            quizRewardUnavailable = {
+                {"success", false},
+                {"reason", "unsupported_points_platform"},
+                {"message", "Hadiah poin Quiz hanya mendukung TikTok, YouTube, dan simulasi."}
+            };
+        } else if (quizPointsUserId.isEmpty()) {
+            quizRewardUnavailable = {
+                {"success", false},
+                {"reason", "platform_user_id_required"},
+                {"message", "Hadiah poin Quiz memerlukan platformUserId stabil."}
+            };
+        } else {
+            hostedQuizRewardRequested = true;
+            hostedQuizIdentity = {
+                {"platform", quizPointsPlatform},
+                {"platformUserId", quizPointsUserId},
+                {"username", username},
+                {"displayName", authorName}
+            };
+            hostedQuizEventId = chatEventId.isEmpty()
+                ? item.value("id").toString()
+                : chatEventId;
+            const QByteArray idempotencyMaterial = QStringList{
+                quizPointsPlatform,
+                quizPointsUserId,
+                QStringLiteral("tebak_kata"),
+                hostedQuizEventId
+            }.join(QLatin1Char('\n')).toUtf8();
+            hostedQuizIdempotencyKey =
+                QStringLiteral("native:tebak-kata:%1")
+                    .arg(QString::fromLatin1(
+                        QCryptographicHash::hash(
+                            idempotencyMaterial,
+                            QCryptographicHash::Sha256).toHex()));
+        }
+    }
     if (!botRoute && eventType == "chat" && throwablesEngine_) {
         const QStringList commandParts = message.split(
             QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
@@ -2530,6 +2586,11 @@ void LocalCompatibilityServer::serveChatSimulation(
     if (!throwablesCommand.isEmpty()) {
         response.insert("throwablesCommand", throwablesCommand);
     }
+    if (!quizRewardUnavailable.isEmpty()) {
+        quizRewardUnavailable.insert("points", quizAnswer.points);
+        quizRewardUnavailable.insert("rank", quizAnswer.rank);
+        response.insert("quizReward", quizRewardUnavailable);
+    }
     if (botRoute) {
         response.insert("botProcessed", gameProcessed);
     }
@@ -2766,6 +2827,72 @@ void LocalCompatibilityServer::serveChatSimulation(
         } else {
             hostedCloudClient_->getPoints(hostedThrowIdentity, pointResult);
         }
+        return;
+    }
+    if (hostedQuizRewardRequested) {
+        QPointer<QTcpSocket> guardedSocket(socket);
+        QPointer<LocalCompatibilityServer> guardedServer(this);
+        QVariantMap transaction = hostedQuizIdentity;
+        transaction.insert("amount", quizAnswer.points);
+        transaction.insert("source", "tebak_kata");
+        transaction.insert(
+            "description",
+            QStringLiteral("Juara %1 Tebak Kata").arg(quizAnswer.rank));
+        transaction.insert("idempotencyKey", hostedQuizIdempotencyKey);
+        transaction.insert("eventId", hostedQuizEventId);
+        hostedCloudClient_->applyPoints(
+            transaction,
+            [guardedServer, guardedSocket, response, quizAnswer](
+                bool requestSucceeded,
+                QVariantMap result,
+                QString errorMessage) mutable {
+                if (!guardedServer || !guardedSocket) {
+                    return;
+                }
+
+                const bool duplicate = result.value("duplicate").toBool();
+                const bool rewardSucceeded = requestSucceeded &&
+                    (result.value("success").toBool() || duplicate);
+                QVariantMap reward = {
+                    {"success", rewardSucceeded},
+                    {"points", quizAnswer.points},
+                    {"rank", quizAnswer.rank}
+                };
+                if (!rewardSucceeded) {
+                    const int httpStatus = result.value("httpStatus").toInt();
+                    const bool transactionStatusUnknown = !requestSucceeded &&
+                        (httpStatus == 0 || httpStatus == 408 || httpStatus >= 500);
+                    QString reason;
+                    QString message;
+                    if (transactionStatusUnknown) {
+                        reason = QStringLiteral("transaction_status_unknown");
+                        message = QStringLiteral(
+                            "Status hadiah poin Quiz belum terkonfirmasi. Periksa saldo sebelum melakukan penyesuaian manual.");
+                    } else {
+                        reason = result.value("reason").toString();
+                        if (reason.isEmpty()) {
+                            reason = QStringLiteral("points_request_failed");
+                        }
+                        message = errorMessage.isEmpty()
+                            ? QStringLiteral("Hadiah poin Quiz gagal disimpan (%1).")
+                                  .arg(reason)
+                            : errorMessage;
+                    }
+                    reward.insert("reason", reason);
+                    reward.insert("message", message);
+                } else {
+                    reward.insert("duplicate", duplicate);
+                    reward.insert("balance", result.value("points"));
+                    reward.insert(
+                        "message",
+                        QStringLiteral("Hadiah Quiz +%1 poin berhasil disimpan.")
+                            .arg(quizAnswer.points));
+                }
+                QVariantMap payload = response;
+                payload.insert("quizReward", reward);
+                guardedServer->respondJson(
+                    guardedSocket.data(), 200, payload);
+            });
         return;
     }
     respondJson(socket, 200, response);

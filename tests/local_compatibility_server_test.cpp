@@ -763,6 +763,10 @@ void LocalCompatibilityServerTest::quizConsumesSimulatedChatAndPublishesOverlayS
         responseBody(correctAnswer)).object();
     QCOMPARE(chatPayload.value("botProcessed").toBool(), true);
     QCOMPARE(chatPayload.value("quizAnswer").toObject().value("points").toInt(), 5);
+    const QJsonObject reward = chatPayload.value("quizReward").toObject();
+    QCOMPARE(reward.value("success").toBool(), false);
+    QCOMPARE(reward.value("reason").toString(),
+             QString("points_service_unavailable"));
 
     const QByteArray duplicateAnswer = sendRequest(
         server.port(),

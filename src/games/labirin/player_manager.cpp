@@ -76,7 +76,8 @@ PlayerResult PlayerManager::addPlayer(
     player.username = username;
     player.displayName = username;
     player.platform = platform.trimmed().toLower();
-    if (player.platform != "tiktok" && player.platform != "youtube") {
+    if (player.platform != "tiktok" && player.platform != "youtube" &&
+        player.platform != "simulasi") {
         player.platform = "youtube";
     }
     player.platformUserId = platformUserId.trimmed().isEmpty()
