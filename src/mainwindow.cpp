@@ -8,12 +8,18 @@
 #include <QFont>
 #include <QFormLayout>
 #include <QIcon>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonParseError>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QJsonObject>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
@@ -23,6 +29,7 @@
 #include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTextDocument>
+#include <QUrl>
 #include <QVariant>
 #include <QDir>
 #include <QHBoxLayout>
@@ -55,7 +62,9 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     resize(1180, 760);
     setMinimumSize(900, 600);
     localServer_.setCredentialStore(&credentialStore_);
+    localServer_.setQuizEngine(&quizEngine_);
     localServer_.setVotingEngine(&votingEngine_);
+    networkAccessManager_ = new QNetworkAccessManager(this);
     setupTrayIcon();
 
     auto *root = new QWidget(this);
@@ -70,6 +79,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         tr("Ringkasan"),
         tr("Live & Platform"),
         tr("Games & Commands"),
+        tr("Tebak Kata"),
         tr("Voting"),
         tr("Media Share"),
         tr("OBS Overlays"),
@@ -95,6 +105,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
             tr("Kontrak status, reconnect, normalisasi event, SSE, dan WebSocket perlu dipertahankan.")
         }));
     pages_->addWidget(createGamesPage());
+    pages_->addWidget(createQuizPage());
     pages_->addWidget(createVotingPage());
     pages_->addWidget(createPage(
         tr("Media Share"),
@@ -143,6 +154,12 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         refreshLabirinGame();
     });
     connect(&votingEngine_, &games::VotingEngine::stateChanged,
+            this, &MainWindow::refreshVotingPage);
+    connect(&votingEngine_, &games::VotingEngine::stateChanged,
+            this, &MainWindow::refreshQuizPage);
+    connect(&quizEngine_, &games::QuizEngine::stateChanged,
+            this, &MainWindow::refreshQuizPage);
+    connect(&quizEngine_, &games::QuizEngine::stateChanged,
             this, &MainWindow::refreshVotingPage);
 
     if (localServer_.listen()) {
@@ -346,6 +363,10 @@ QWidget *MainWindow::createVotingPage()
     layout->addWidget(votingPreview_, 1);
 
     connect(votingStartButton_, &QPushButton::clicked, this, [this] {
+        if (quizEngine_.hasVisibleState()) {
+            votingStatus_->setText(tr("Selesaikan Quiz sebelum memulai voting."));
+            return;
+        }
         const auto result = votingEngine_.start(votingOptions_->text());
         if (!result.success) {
             votingStatus_->setText(result.message);
@@ -360,6 +381,150 @@ QWidget *MainWindow::createVotingPage()
     return page;
 }
 
+QWidget *MainWindow::createQuizPage()
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 28, 36, 24);
+    layout->setSpacing(12);
+
+    auto *heading = new QLabel(tr("Tebak Kata"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(22);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+
+    auto *description = new QLabel(
+        tr("Masukkan daftar soal JSON untuk memainkan mode lokal. Gemini, TTS, live command, dan cloud points belum dipindahkan."),
+        page);
+    description->setWordWrap(true);
+    layout->addWidget(description);
+
+    quizQuestions_ = new QPlainTextEdit(page);
+    quizQuestions_->setPlainText(
+        QStringLiteral("[\n  {\"clue\":\"Buah berwarna kuning\",\"answer\":\"pisang\"}\n]"));
+    quizQuestions_->setMaximumHeight(150);
+    layout->addWidget(quizQuestions_);
+
+    auto *actions = new QHBoxLayout();
+    quizStartButton_ = new QPushButton(tr("Mulai Quiz"), page);
+    quizStopButton_ = new QPushButton(tr("Hentikan Quiz"), page);
+    actions->addWidget(quizStartButton_);
+    actions->addWidget(quizStopButton_);
+    actions->addStretch(1);
+    layout->addLayout(actions);
+
+    auto *chatSimulation = new QHBoxLayout();
+    quizChatUser_ = new QLineEdit(page);
+    quizChatUser_->setPlaceholderText(tr("Username chat"));
+    quizChatMessage_ = new QLineEdit(page);
+    quizChatMessage_->setPlaceholderText(tr("Jawaban simulasi"));
+    quizSendChatButton_ = new QPushButton(tr("Kirim chat simulasi"), page);
+    chatSimulation->addWidget(quizChatUser_);
+    chatSimulation->addWidget(quizChatMessage_, 1);
+    chatSimulation->addWidget(quizSendChatButton_);
+    layout->addLayout(chatSimulation);
+
+    quizStatus_ = new QLabel(page);
+    layout->addWidget(quizStatus_);
+    quizPreview_ = new QPlainTextEdit(page);
+    quizPreview_->setReadOnly(true);
+    quizPreview_->setPlaceholderText(tr("Pertanyaan dan skor sesi tampil di sini."));
+    layout->addWidget(quizPreview_, 1);
+
+    connect(quizStartButton_, &QPushButton::clicked, this, [this] {
+        QJsonParseError parseError;
+        const QJsonDocument document = QJsonDocument::fromJson(
+            quizQuestions_->toPlainText().toUtf8(), &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
+            quizStatus_->setText(tr("Soal harus berupa JSON array yang valid."));
+            return;
+        }
+        if (votingEngine_.isActive() || votingEngine_.isShowingFinalResult()) {
+            quizStatus_->setText(tr("Selesaikan voting sebelum memulai Quiz."));
+            return;
+        }
+        const auto result = quizEngine_.start(document.array().toVariantList());
+        if (!result.success) {
+            quizStatus_->setText(result.message);
+        }
+    });
+    connect(quizStopButton_, &QPushButton::clicked, this, [this] {
+        const auto result = quizEngine_.stop();
+        quizStatus_->setText(
+            result.success ? tr("Quiz dihentikan.") : result.message);
+    });
+    connect(quizSendChatButton_, &QPushButton::clicked, this, [this] {
+        const QString user = quizChatUser_->text().trimmed();
+        const QString message = quizChatMessage_->text().trimmed();
+        if (!quizEngine_.isActive() || user.isEmpty() || message.isEmpty()) {
+            quizStatus_->setText(
+                tr("Mulai Quiz dan isi username serta pesan sebelum mengirim chat."));
+            return;
+        }
+
+        QNetworkRequest request(QUrl(QStringLiteral("http://127.0.0.1:%1/api/chat/simulate")
+            .arg(localServer_.port())));
+        request.setHeader(
+            QNetworkRequest::ContentTypeHeader,
+            QStringLiteral("application/json"));
+        const QByteArray body = QJsonDocument(QJsonObject{
+            {"authorName", user},
+            {"message", message}
+        }).toJson(QJsonDocument::Compact);
+        QNetworkReply *reply = networkAccessManager_->post(request, body);
+        connect(reply, &QNetworkReply::finished, this, [this, reply] {
+            const QByteArray responseBody = reply->readAll();
+            if (reply->error() != QNetworkReply::NoError) {
+                quizStatus_->setText(
+                    tr("Chat simulasi gagal dikirim: %1").arg(reply->errorString()));
+            } else {
+                const QJsonObject response =
+                    QJsonDocument::fromJson(responseBody).object();
+                const QJsonObject answer = response.value("quizAnswer").toObject();
+                if (!answer.isEmpty()) {
+                    quizStatus_->setText(
+                        tr("%1 menjawab benar (+%2 poin).")
+                            .arg(answer.value("user").toString())
+                            .arg(answer.value("points").toInt()));
+                } else {
+                    quizStatus_->setText(tr("Chat dikirim; jawaban belum benar."));
+                }
+            }
+            reply->deleteLater();
+        });
+    });
+
+    refreshQuizPage();
+    return page;
+}
+
+void MainWindow::refreshQuizPage()
+{
+    if (!quizStatus_ || !quizPreview_) {
+        return;
+    }
+
+    const QVariantMap state = quizEngine_.publicState();
+    quizPreview_->setPlainText(QString::fromUtf8(
+        QJsonDocument::fromVariant(QVariant(state)).toJson(QJsonDocument::Indented)));
+    quizStartButton_->setEnabled(
+        !quizEngine_.isActive() &&
+        !quizEngine_.hasVisibleState() &&
+        !votingEngine_.isActive() &&
+        !votingEngine_.isShowingFinalResult());
+    quizStopButton_->setEnabled(quizEngine_.hasVisibleState());
+    quizSendChatButton_->setEnabled(quizEngine_.isActive());
+    if (quizEngine_.isActive()) {
+        quizStatus_->setText(tr("Quiz aktif. Jawab melalui chat simulasi sampai connector live tersedia."));
+    } else if (quizEngine_.hasVisibleState()) {
+        quizStatus_->setText(tr("Quiz selesai; leaderboard ditampilkan sementara."));
+    } else {
+        quizStatus_->setText(tr("Quiz tidak aktif."));
+    }
+}
+
 void MainWindow::refreshVotingPage()
 {
     if (!votingStatus_ || !votingPreview_) {
@@ -369,7 +534,8 @@ void MainWindow::refreshVotingPage()
     const QVariantMap state = votingEngine_.publicState();
     votingPreview_->setPlainText(QString::fromUtf8(
         QJsonDocument::fromVariant(QVariant(state)).toJson(QJsonDocument::Indented)));
-    votingStartButton_->setEnabled(true);
+    votingStartButton_->setEnabled(
+        !votingEngine_.isActive() && !quizEngine_.hasVisibleState());
     votingStopButton_->setEnabled(votingEngine_.isActive());
     if (votingEngine_.isActive()) {
         votingStatus_->setText(tr("Voting aktif."));

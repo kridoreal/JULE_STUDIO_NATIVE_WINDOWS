@@ -21,6 +21,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/app_paths.h
     src/credential_store.cpp
     src/credential_store.h
+    src/games/quiz/quiz_engine.cpp
+    src/games/quiz/quiz_engine.h
     src/main.cpp
     src/mainwindow.cpp
     src/mainwindow.h
@@ -131,6 +133,8 @@ if(BUILD_TESTING)
     qt_add_executable(LocalCompatibilityServerTests
         src/credential_store.cpp
         src/credential_store.h
+        src/games/quiz/quiz_engine.cpp
+        src/games/quiz/quiz_engine.h
         src/games/labirin/labirin_game_engine.cpp
         src/games/labirin/labirin_game_engine.h
         src/games/labirin/labirin_history_store.cpp
@@ -166,4 +170,13 @@ if(BUILD_TESTING)
     target_include_directories(VotingEngineTests PRIVATE src)
     target_link_libraries(VotingEngineTests PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME VotingEngineTests COMMAND VotingEngineTests)
+
+    qt_add_executable(QuizEngineTests
+        src/games/quiz/quiz_engine.cpp
+        src/games/quiz/quiz_engine.h
+        tests/quiz_engine_test.cpp
+    )
+    target_include_directories(QuizEngineTests PRIVATE src)
+    target_link_libraries(QuizEngineTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME QuizEngineTests COMMAND QuizEngineTests)
 endif()

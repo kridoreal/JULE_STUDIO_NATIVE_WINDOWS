@@ -97,6 +97,7 @@ private slots:
     void rejectsCrossOriginActions();
     void rejectsTraversalPaths();
     void acceptsFragmentedLargeRequestBodies();
+    void quizConsumesSimulatedChatAndPublishesOverlayState();
     void votesFromChatAndPublishesResultsToOverlays();
     void streamsOverlayStateOverSse();
     void servesPersistentLabirinStats();
@@ -265,6 +266,98 @@ void LocalCompatibilityServerTest::votesFromChatAndPublishesResultsToOverlays()
     const QJsonObject result = QJsonDocument::fromJson(responseBody(stopped)).object();
     QCOMPARE(result.value("totalVotes").toInt(), 1);
     QCOMPARE(result.value("winners").toArray().first().toString(), QString("alpha"));
+}
+
+void LocalCompatibilityServerTest::quizConsumesSimulatedChatAndPublishesOverlayState()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::games::QuizEngine quizEngine;
+    jule::games::VotingEngine votingEngine;
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    server.setQuizEngine(&quizEngine);
+    server.setVotingEngine(&votingEngine);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray started = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/quiz/action",
+            R"({"action":"start","questions":[{"clue":"A yellow fruit","answer":"banana"}]})"));
+    QVERIFY(started.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(QJsonDocument::fromJson(responseBody(started))
+        .object().value("success").toBool());
+
+    const QByteArray state = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/state/overlay.json"));
+    QVERIFY(state.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject statePayload = QJsonDocument::fromJson(responseBody(state)).object();
+    QCOMPARE(statePayload.value("mode").toString(), QString("game"));
+    QCOMPARE(statePayload.value("type").toString(), QString("timerStart"));
+    QCOMPARE(statePayload.value("clue").toString(), QString("A yellow fruit"));
+
+    const QByteArray blockedVoting = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/voting/action",
+            R"({"action":"start","options":"alpha,beta"})"));
+    QVERIFY(blockedVoting.startsWith("HTTP/1.1 409 Conflict"));
+
+    const QByteArray correctAnswer = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/chat/simulate",
+            R"({"authorName":"viewer-one","message":"banana!"})"));
+    QVERIFY(correctAnswer.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject chatPayload = QJsonDocument::fromJson(
+        responseBody(correctAnswer)).object();
+    QCOMPARE(chatPayload.value("quizAnswer").toObject().value("points").toInt(), 5);
+
+    const QByteArray duplicateAnswer = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/chat/simulate",
+            R"({"authorName":"VIEWER-ONE","message":"banana"})"));
+    QVERIFY(duplicateAnswer.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(!QJsonDocument::fromJson(responseBody(duplicateAnswer))
+        .object().contains("quizAnswer"));
+
+    const QByteArray stopped = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/quiz/action",
+            R"({"action":"stop"})"));
+    QVERIFY(stopped.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(!quizEngine.hasVisibleState());
+
+    const QByteArray votingStarted = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/voting/action",
+            R"({"action":"start","options":"alpha,beta"})"));
+    QVERIFY(votingStarted.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray blockedQuiz = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/quiz/action",
+            R"({"action":"start","questions":[{"clue":"A fruit","answer":"apple"}]})"));
+    QVERIFY(blockedQuiz.startsWith("HTTP/1.1 409 Conflict"));
 }
 
 void LocalCompatibilityServerTest::streamsOverlayStateOverSse()

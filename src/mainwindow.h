@@ -3,6 +3,7 @@
 #include "credential_store.h"
 #include "games/labirin/labirin_game_engine.h"
 #include "games/labirin/labirin_history_store.h"
+#include "games/quiz/quiz_engine.h"
 #include "games/voting/voting_engine.h"
 #include "server/local_compatibility_server.h"
 #include "settings_store.h"
@@ -17,6 +18,7 @@ class QCloseEvent;
 class QLabel;
 class QListWidget;
 class QLineEdit;
+class QNetworkAccessManager;
 class QPlainTextEdit;
 class QPushButton;
 class QSpinBox;
@@ -46,12 +48,14 @@ private:
         bool readyPage = false);
     QWidget *createSettingsPage();
     QWidget *createGamesPage();
+    QWidget *createQuizPage();
     QWidget *createVotingPage();
     void applySettings(const AppSettings &settings);
     void saveSettings();
     void refreshCredentialStatus();
     void refreshLabirinGame();
     void refreshLabirinHistory();
+    void refreshQuizPage();
     void refreshVotingPage();
     void joinLabirinPlayer();
     void moveLabirinPlayer();
@@ -62,6 +66,7 @@ private:
     AppSettings settings_;
     labirin::LabirinHistoryStore labirinHistoryStore_;
     labirin::LabirinGameEngine labirinGame_;
+    games::QuizEngine quizEngine_;
     games::VotingEngine votingEngine_;
     LocalCompatibilityServer localServer_;
     QListWidget *navigation_ = nullptr;
@@ -86,9 +91,14 @@ private:
     QComboBox *voiceSpeed_ = nullptr;
     QLabel *settingsStatus_ = nullptr;
     QLabel *labirinStatus_ = nullptr;
+    QLabel *quizStatus_ = nullptr;
     QLabel *votingStatus_ = nullptr;
     QLineEdit *votingOptions_ = nullptr;
+    QLineEdit *quizChatUser_ = nullptr;
+    QLineEdit *quizChatMessage_ = nullptr;
     QPlainTextEdit *votingPreview_ = nullptr;
+    QPlainTextEdit *quizQuestions_ = nullptr;
+    QPlainTextEdit *quizPreview_ = nullptr;
     QLineEdit *labirinUsername_ = nullptr;
     QLineEdit *labirinDirection_ = nullptr;
     QPlainTextEdit *labirinBoard_ = nullptr;
@@ -98,8 +108,12 @@ private:
     QPushButton *labirinStopButton_ = nullptr;
     QPushButton *labirinJoinButton_ = nullptr;
     QPushButton *labirinMoveButton_ = nullptr;
+    QPushButton *quizStartButton_ = nullptr;
+    QPushButton *quizStopButton_ = nullptr;
+    QPushButton *quizSendChatButton_ = nullptr;
     QPushButton *votingStartButton_ = nullptr;
     QPushButton *votingStopButton_ = nullptr;
+    QNetworkAccessManager *networkAccessManager_ = nullptr;
 };
 
 } // namespace jule

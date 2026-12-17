@@ -201,6 +201,19 @@ void LocalCompatibilityServer::setCredentialStore(CredentialStore *credentialSto
     credentialStore_ = credentialStore;
 }
 
+void LocalCompatibilityServer::setQuizEngine(games::QuizEngine *quizEngine)
+{
+    if (quizEngine_) {
+        disconnect(quizEngine_, &games::QuizEngine::stateChanged,
+                   this, &LocalCompatibilityServer::publishOverlayState);
+    }
+    quizEngine_ = quizEngine;
+    if (quizEngine_) {
+        connect(quizEngine_, &games::QuizEngine::stateChanged,
+                this, &LocalCompatibilityServer::publishOverlayState);
+    }
+}
+
 void LocalCompatibilityServer::setVotingEngine(games::VotingEngine *votingEngine)
 {
     if (votingEngine_) {
@@ -467,6 +480,10 @@ void LocalCompatibilityServer::dispatch(
         }
         if (path == "/api/voting/action") {
             serveVotingAction(socket, request.body);
+            return;
+        }
+        if (path == "/api/quiz/action") {
+            serveQuizAction(socket, request.body);
             return;
         }
         respondJson(socket, 404, {{"success", false}, {"reason", "not_found"}});
@@ -751,6 +768,14 @@ void LocalCompatibilityServer::serveVotingAction(
 
     const QString action = input.value("action").toString();
     if (action == "start") {
+        if (quizEngine_ && quizEngine_->hasVisibleState()) {
+            reject(socket, 409, "another_game_active");
+            return;
+        }
+        if (votingEngine_->isActive()) {
+            reject(socket, 409, "voting_already_active");
+            return;
+        }
         if (!input.value("options").isString()) {
             reject(socket, 400, "invalid_voting_options");
             return;
@@ -786,6 +811,78 @@ void LocalCompatibilityServer::serveVotingAction(
         return;
     }
     reject(socket, 400, "invalid_voting_action");
+}
+
+void LocalCompatibilityServer::serveQuizAction(
+    QTcpSocket *socket,
+    const QByteArray &body)
+{
+    if (!quizEngine_) {
+        reject(socket, 503, "quiz_unavailable");
+        return;
+    }
+
+    const QJsonDocument document = QJsonDocument::fromJson(body);
+    if (!document.isObject()) {
+        reject(socket, 400, "invalid_json");
+        return;
+    }
+    const QJsonObject input = document.object();
+    for (const QString &key : input.keys()) {
+        if (key != "action" && key != "questions") {
+            reject(socket, 400, "unsupported_quiz_field");
+            return;
+        }
+    }
+    if (!input.value("action").isString()) {
+        reject(socket, 400, "invalid_quiz_action");
+        return;
+    }
+
+    const QString action = input.value("action").toString();
+    if (action == "start") {
+        if (quizEngine_->isActive()) {
+            reject(socket, 409, "quiz_already_active");
+            return;
+        }
+        if (votingEngine_ &&
+            (votingEngine_->isActive() || votingEngine_->isShowingFinalResult())) {
+            reject(socket, 409, "another_game_active");
+            return;
+        }
+        if (!input.value("questions").isArray()) {
+            reject(socket, 400, "invalid_quiz_questions");
+            return;
+        }
+        const games::QuizOperationResult result =
+            quizEngine_->start(input.value("questions").toArray().toVariantList());
+        if (!result.success) {
+            reject(socket, 400, "invalid_quiz_questions");
+            return;
+        }
+        respondJson(socket, 200, {
+            {"success", true},
+            {"message", "Game tebak kata dimulai."}
+        });
+        return;
+    }
+    if (action == "stop") {
+        if (!input.value("questions").isUndefined()) {
+            reject(socket, 400, "unsupported_quiz_field");
+            return;
+        }
+        const games::QuizOperationResult result = quizEngine_->stop();
+        if (!result.success) {
+            reject(socket, 409, "quiz_not_active");
+            return;
+        }
+        respondJson(socket, 200, {
+            {"success", true},
+            {"message", result.message}
+        });
+        return;
+    }
+    reject(socket, 400, "invalid_quiz_action");
 }
 
 void LocalCompatibilityServer::serveChatSimulation(
@@ -1248,12 +1345,17 @@ void LocalCompatibilityServer::serveChatSimulation(
         {"isBot", type == "bot" || platform == "jule"}
     };
 
+    games::QuizAnswerResult quizAnswer;
     if (chatMessages_.size() == kMaximumChatMessages) {
         chatMessages_.remove(0);
     }
     chatMessages_.push_back(item);
-    if (votingEngine_ && !botRoute && eventType == "chat") {
+    if (votingEngine_ && votingEngine_->isActive() &&
+        !botRoute && eventType == "chat") {
         votingEngine_->castVote(authorName, message);
+    } else if (quizEngine_ && quizEngine_->isActive() &&
+               !botRoute && eventType == "chat") {
+        quizAnswer = quizEngine_->checkAnswer(authorName, message);
     }
     publishChatEvent("message", item);
     QVariantMap response = {
@@ -1263,6 +1365,14 @@ void LocalCompatibilityServer::serveChatSimulation(
              : "Pesan simulasi berhasil dikirim ke live chat overlay!"},
         {"item", item}
     };
+    if (quizAnswer.correct) {
+        response.insert("quizAnswer", QVariantMap{
+            {"correct", true},
+            {"user", quizAnswer.user},
+            {"points", quizAnswer.points},
+            {"rank", quizAnswer.rank}
+        });
+    }
     if (botRoute) {
         response.insert("botProcessed", false);
     }
@@ -1643,6 +1753,9 @@ QVariantMap LocalCompatibilityServer::currentOverlayState() const
     if (votingEngine_ &&
         (votingEngine_->isActive() || votingEngine_->isShowingFinalResult())) {
         return votingEngine_->publicState();
+    }
+    if (quizEngine_ && quizEngine_->hasVisibleState()) {
+        return quizEngine_->publicState();
     }
 
     QVariantMap state = gameEngine_.publicState();
