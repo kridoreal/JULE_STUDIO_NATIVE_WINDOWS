@@ -13,6 +13,8 @@
 #include "live_bridge_manager.h"
 #include "games/tts/tts_engine.h"
 #include "games/warzone/warzone_engine.h"
+#include "games/interaction_war/interaction_war_engine.h"
+#include "games/story/story_engine.h"
 
 #include <QHash>
 #include <QObject>
@@ -134,6 +136,8 @@ private:
     LiveBridgeManager liveBridgeManager_;
     games::TtsEngine ttsEngine_;
     games::WarzoneEngine warzoneEngine_;
+    games::InteractionWarEngine interactionWarEngine_;
+    games::StoryEngine storyEngine_;
     QMetaObject::Connection throwablesSettingsConnection_;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
     SettingsStore *settingsStore_ = nullptr;

@@ -62,6 +62,10 @@ qt_add_executable(JuleStudioNative WIN32
     src/games/tts/tts_engine.h
     src/games/warzone/warzone_engine.cpp
     src/games/warzone/warzone_engine.h
+    src/games/interaction_war/interaction_war_engine.cpp
+    src/games/interaction_war/interaction_war_engine.h
+    src/games/story/story_engine.cpp
+    src/games/story/story_engine.h
 )
 
 target_include_directories(JuleStudioNative PRIVATE src)
@@ -240,6 +244,10 @@ if(BUILD_TESTING)
         src/games/tts/tts_engine.h
         src/games/warzone/warzone_engine.cpp
         src/games/warzone/warzone_engine.h
+        src/games/interaction_war/interaction_war_engine.cpp
+        src/games/interaction_war/interaction_war_engine.h
+        src/games/story/story_engine.cpp
+        src/games/story/story_engine.h
         tests/local_compatibility_server_test.cpp
     )
     target_include_directories(LocalCompatibilityServerTests PRIVATE src)
@@ -339,4 +347,22 @@ if(BUILD_TESTING)
     target_include_directories(TtsEngineTests PRIVATE src)
     target_link_libraries(TtsEngineTests PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME TtsEngineTests COMMAND TtsEngineTests)
+
+    qt_add_executable(InteractionWarEngineTests
+        src/games/interaction_war/interaction_war_engine.cpp
+        src/games/interaction_war/interaction_war_engine.h
+        tests/interaction_war_engine_test.cpp
+    )
+    target_include_directories(InteractionWarEngineTests PRIVATE src)
+    target_link_libraries(InteractionWarEngineTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME InteractionWarEngineTests COMMAND InteractionWarEngineTests)
+
+    qt_add_executable(StoryEngineTests
+        src/games/story/story_engine.cpp
+        src/games/story/story_engine.h
+        tests/story_engine_test.cpp
+    )
+    target_include_directories(StoryEngineTests PRIVATE src)
+    target_link_libraries(StoryEngineTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME StoryEngineTests COMMAND StoryEngineTests)
 endif()

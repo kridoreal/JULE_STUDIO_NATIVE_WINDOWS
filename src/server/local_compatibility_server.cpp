@@ -192,6 +192,10 @@ LocalCompatibilityServer::LocalCompatibilityServer(
     });
     connect(&warzoneEngine_, &games::WarzoneEngine::stateChanged,
             this, &LocalCompatibilityServer::publishOverlayState);
+    connect(&interactionWarEngine_, &games::InteractionWarEngine::eventOccurred,
+            this, [this](const QVariantMap &event) {
+        publishChatEvent("interaction-war", event);
+    });
 }
 
 LocalCompatibilityServer::~LocalCompatibilityServer()
@@ -797,6 +801,51 @@ void LocalCompatibilityServer::dispatch(
     }
 
     if (request.method == "POST") {
+        if (path == "/api/interaction-war/action") {
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            if (!document.isObject()) {
+                reject(socket, 400, "invalid_json");
+                return;
+            }
+            const QJsonObject input = document.object();
+            const games::InteractionWarOperation result =
+                interactionWarEngine_.processCommand(
+                    input.value("command").toString(),
+                    input.value("actor").toString(),
+                    input.value("eventId").toString());
+            respondJson(socket, result.success ? 200 : 400, {
+                {"success", result.success},
+                {"reason", result.reason},
+                {"message", result.message},
+                {"event", result.event}
+            });
+            return;
+        }
+        if (path == "/api/story/action") {
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            if (!document.isObject()) {
+                reject(socket, 400, "invalid_json");
+                return;
+            }
+            const QJsonObject input = document.object();
+            const QString action =
+                input.value("action").toString().trimmed().toLower();
+            bool success = false;
+            if (action == "start") {
+                success = storyEngine_.start(
+                    input.value("title").toString(),
+                    input.value("genre").toString(),
+                    input.value("text").toString());
+            } else if (action == "stop") {
+                storyEngine_.stop();
+                success = true;
+            }
+            respondJson(socket, success ? 200 : 400, {
+                {"success", success},
+                {"state", storyEngine_.publicState()}
+            });
+            return;
+        }
         if (path == "/api/warzone/action") {
             const QJsonDocument document = QJsonDocument::fromJson(request.body);
             if (!document.isObject()) {
@@ -1072,6 +1121,14 @@ void LocalCompatibilityServer::dispatch(
     }
 
     const bool headOnly = request.method == "HEAD";
+    if (path == "/api/interaction-war/state") {
+        respondJson(socket, 200, interactionWarEngine_.publicState(), headOnly);
+        return;
+    }
+    if (path == "/api/story/state") {
+        respondJson(socket, 200, storyEngine_.publicState(), headOnly);
+        return;
+    }
     if (path == "/api/warzone/state") {
         respondJson(socket, 200, warzoneEngine_.publicState(), headOnly);
         return;
