@@ -48,7 +48,14 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure --verbose
+        run: |
+          ctest --test-dir build -C Release --output-on-failure --verbose
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Direct QtTest diagnostics for the failed CTest targets:"
+            & build\Release\LabirinHistoryStoreTests.exe -v2
+            & build\Release\LocalCompatibilityServerTests.exe -v2
+            exit 1
+          }
 
       - name: Stage application
         run: |
