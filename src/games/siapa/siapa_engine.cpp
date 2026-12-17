@@ -169,26 +169,49 @@ bool SiapaEngine::handlePlayerInput(
         } else if (input.size() == 1 && input.at(0) >= '1' && input.at(0) <= '4') {
             const QVariantList choices =
                 currentRound_.challenge.value("choices").toList();
-            const int choiceIndex = input.at(0).digitValue() - 1;
-            if (choiceIndex < 0 ||
-                choiceIndex >= static_cast<int>(choices.size())) {
-                return false;
-            }
-            const QString choice =
-                choices.at(choiceIndex).toString().trimmed().toLower();
-            if (choice == "kiri" || choice == "!kiri" ||
-                choice == "kanan" || choice == "!kanan") {
-                player.action = choice.startsWith("!")
-                    ? choice.mid(1)
-                    : choice;
+            if (choices.isEmpty() &&
+                (input == "1" || input == "2")) {
+                player.action = input == "1"
+                    ? QStringLiteral("kiri")
+                    : QStringLiteral("kanan");
             } else {
-                return false;
+                const int choiceIndex = input.at(0).digitValue() - 1;
+                if (choiceIndex < 0 ||
+                    choiceIndex >= static_cast<int>(choices.size())) {
+                    return false;
+                }
+                const QString choice =
+                    choices.at(choiceIndex).toString().trimmed().toLower();
+                if (choice == "kiri" || choice == "!kiri" ||
+                    choice == "kanan" || choice == "!kanan") {
+                    player.action = choice.startsWith("!")
+                        ? choice.mid(1)
+                        : choice;
+                } else {
+                    return false;
+                }
             }
         } else {
             return false;
         }
     } else if (challenge == "NUMBER" || challenge == "METEOR" ||
                challenge == "FINAL_DUEL") {
+        QString choice = input;
+        if (input.size() != 1) {
+            const QRegularExpressionMatch match =
+                QRegularExpression(QStringLiteral("^!pilih\\s+([1-4])$")).match(input);
+            if (!match.hasMatch()) {
+                return false;
+            }
+            choice = match.captured(1);
+        }
+        if (choice.size() != 1 || choice.at(0) < QLatin1Char('1') ||
+            choice.at(0) > QLatin1Char('4')) {
+            return false;
+        }
+        player.action = choice;
+    } else if (challenge == "FREEZE" || challenge == "SURVIVAL" ||
+               challenge == "DUEL") {
         QString choice = input;
         if (input.size() != 1) {
             const QRegularExpressionMatch match =
