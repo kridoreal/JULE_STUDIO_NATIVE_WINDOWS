@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -1227,8 +1228,8 @@ void LocalCompatibilityServer::serveChatSimulation(
         return;
     }
     if (botRoute) {
-        isOwner = true;
-        isMod = true;
+        isOwner = false;
+        isMod = false;
     }
 
     QVariant amount;
@@ -1559,18 +1560,14 @@ void LocalCompatibilityServer::serveChatSimulation(
 
     games::QuizAnswerResult quizAnswer;
     QVariantMap siapaAction;
+    QVariantMap labirinAction;
+    bool gameProcessed = false;
     if (chatMessages_.size() == kMaximumChatMessages) {
         chatMessages_.remove(0);
     }
     chatMessages_.push_back(item);
-    if (votingEngine_ && votingEngine_->isActive() &&
-        !botRoute && eventType == "chat") {
-        votingEngine_->castVote(authorName, message);
-    } else if (quizEngine_ && quizEngine_->isActive() &&
-               !botRoute && eventType == "chat") {
-        quizAnswer = quizEngine_->checkAnswer(authorName, message);
-    } else if (siapaEngine_ && siapaEngine_->isActive() &&
-               !botRoute && eventType == "chat") {
+    if (eventType == "chat" && siapaEngine_ && siapaEngine_->isActive()) {
+        gameProcessed = true;
         const QString command = message.trimmed().toLower();
         if (command == "!join" || command == "!gabung" || command == "!masuk") {
             const games::SiapaResult joined = siapaEngine_->join(authorName);
@@ -1588,12 +1585,56 @@ void LocalCompatibilityServer::serveChatSimulation(
                      : QStringLiteral("Pilihan tidak valid untuk ronde ini.")}
             };
         }
+    } else if (eventType == "chat" && gameEngine_.isActive()) {
+        gameProcessed = true;
+        const QString command = message.trimmed().toLower();
+        if (gameEngine_.isLobby()) {
+            if (command == "join" || command == "!join" ||
+                command == "gabung" || command == "!gabung" ||
+                command == "masuk" || command == "!masuk") {
+                const labirin::PlayerResult joined = gameEngine_.join(authorName);
+                labirinAction = {
+                    {"accepted", joined.success},
+                    {"message", joined.reason}
+                };
+            }
+        } else if (gameEngine_.isPlaying()) {
+            static const QHash<QString, QString> movementCommands = {
+                {"!atas", "atas"}, {"atas", "atas"}, {"!up", "atas"},
+                {"up", "atas"}, {"!w", "atas"}, {"w", "atas"},
+                {"!bawah", "bawah"}, {"bawah", "bawah"}, {"!down", "bawah"},
+                {"down", "bawah"}, {"!s", "bawah"}, {"s", "bawah"},
+                {"!kiri", "kiri"}, {"kiri", "kiri"}, {"!left", "kiri"},
+                {"left", "kiri"}, {"!a", "kiri"}, {"a", "kiri"},
+                {"!kanan", "kanan"}, {"kanan", "kanan"}, {"!right", "kanan"},
+                {"right", "kanan"}, {"!d", "kanan"}, {"d", "kanan"}
+            };
+            const auto direction = movementCommands.constFind(command);
+            if (direction != movementCommands.cend()) {
+                const labirin::PlayerResult movement =
+                    gameEngine_.movePlayer(authorName, direction.value());
+                labirinAction = {
+                    {"accepted", movement.success},
+                    {"message", movement.reason},
+                    {"moved", movement.moved},
+                    {"finished", movement.finished}
+                };
+            }
+        }
+    } else if (eventType == "chat" && votingEngine_ && votingEngine_->isActive()) {
+        gameProcessed = true;
+        votingEngine_->castVote(authorName, message);
+    } else if (eventType == "chat" && quizEngine_ && quizEngine_->isActive()) {
+        gameProcessed = true;
+        quizAnswer = quizEngine_->checkAnswer(authorName, message);
     }
     publishChatEvent("message", item);
     QVariantMap response = {
         {"success", true},
-        {"message", botRoute
-             ? "Pesan simulasi diterbitkan ke overlay; pemrosesan perintah bot belum tersedia."
+        {"message", botRoute && gameProcessed
+             ? "Pesan simulasi diproses oleh game lokal."
+             : botRoute
+                 ? "Pesan simulasi diterbitkan; router bot umum belum tersedia."
              : "Pesan simulasi berhasil dikirim ke live chat overlay!"},
         {"item", item}
     };
@@ -1608,8 +1649,11 @@ void LocalCompatibilityServer::serveChatSimulation(
     if (!siapaAction.isEmpty()) {
         response.insert("siapaAction", siapaAction);
     }
+    if (!labirinAction.isEmpty()) {
+        response.insert("labirinAction", labirinAction);
+    }
     if (botRoute) {
-        response.insert("botProcessed", false);
+        response.insert("botProcessed", gameProcessed);
     }
     respondJson(socket, 200, response);
 }

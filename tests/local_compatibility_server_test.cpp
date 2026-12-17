@@ -170,6 +170,21 @@ void LocalCompatibilityServerTest::exposesLabirinStateAndActions()
     const QJsonObject payload = QJsonDocument::fromJson(responseBody(state)).object();
     QCOMPARE(payload.value("status").toString(), QString("lobby"));
     QCOMPARE(payload.value("size").toObject().value("width").toInt(), 15);
+
+    const QByteArray botJoin = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/bot/simulate-chat",
+            R"({"authorName":"maze-viewer","message":"!join"})"));
+    QVERIFY(botJoin.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject botPayload = QJsonDocument::fromJson(
+        responseBody(botJoin)).object();
+    QCOMPARE(botPayload.value("botProcessed").toBool(), true);
+    QCOMPARE(botPayload.value("labirinAction").toObject()
+        .value("accepted").toBool(), true);
+    QCOMPARE(engine.players().count(), 1);
 }
 
 void LocalCompatibilityServerTest::rejectsCrossOriginActions()
@@ -246,9 +261,12 @@ void LocalCompatibilityServerTest::votesFromChatAndPublishesResultsToOverlays()
         requestFor(
             server.port(),
             "POST",
-            "/api/chat/simulate",
+            "/api/bot/simulate-chat",
             R"({"authorName":"viewer-one","message":"I choose alpha"})"));
     QVERIFY(vote.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject votePayload = QJsonDocument::fromJson(
+        responseBody(vote)).object();
+    QCOMPARE(votePayload.value("botProcessed").toBool(), true);
 
     const QByteArray state = sendRequest(
         server.port(),
@@ -317,11 +335,12 @@ void LocalCompatibilityServerTest::quizConsumesSimulatedChatAndPublishesOverlayS
         requestFor(
             server.port(),
             "POST",
-            "/api/chat/simulate",
+            "/api/bot/simulate-chat",
             R"({"authorName":"viewer-one","message":"banana!"})"));
     QVERIFY(correctAnswer.startsWith("HTTP/1.1 200 OK"));
     const QJsonObject chatPayload = QJsonDocument::fromJson(
         responseBody(correctAnswer)).object();
+    QCOMPARE(chatPayload.value("botProcessed").toBool(), true);
     QCOMPARE(chatPayload.value("quizAnswer").toObject().value("points").toInt(), 5);
 
     const QByteArray duplicateAnswer = sendRequest(
@@ -449,6 +468,18 @@ void LocalCompatibilityServerTest::startsSiapaAndRoutesSimulatedPlayerCommands()
         .value("accepted").toBool(), true);
     QCOMPARE(siapaEngine.publicState().value("players").toInt(), 1);
 
+    const QByteArray botJoin = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/bot/simulate-chat",
+            R"({"authorName":"viewer-two","message":"!join"})"));
+    QVERIFY(botJoin.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(botJoin))
+        .object().value("botProcessed").toBool(), true);
+    QCOMPARE(siapaEngine.publicState().value("players").toInt(), 2);
+
     const QByteArray blockedQuiz = sendRequest(
         server.port(),
         requestFor(
@@ -464,11 +495,11 @@ void LocalCompatibilityServerTest::startsSiapaAndRoutesSimulatedPlayerCommands()
             server.port(),
             "POST",
             "/api/siapa/action",
-            R"({"action":"join","username":"viewer-two"})"));
+            R"({"action":"join","username":"viewer-three"})"));
     QVERIFY(directJoin.startsWith("HTTP/1.1 200 OK"));
     QVERIFY(QJsonDocument::fromJson(responseBody(directJoin))
         .object().value("success").toBool());
-    QCOMPARE(siapaEngine.publicState().value("players").toInt(), 2);
+    QCOMPARE(siapaEngine.publicState().value("players").toInt(), 3);
 
     for (int tick = 0; tick < 40; ++tick) {
         QVERIFY(QMetaObject::invokeMethod(
@@ -804,8 +835,8 @@ void LocalCompatibilityServerTest::streamsSimulatedChatAndClearsRecentMessages()
     QCOMPARE(botItem.value("platform").toString(), QString("simulasi"));
     QCOMPARE(botItem.value("type").toString(), QString("chat"));
     QCOMPARE(botItem.value("message").toString(), QString("!labirin"));
-    QVERIFY(botItem.value("author").toObject().value("isOwner").toBool());
-    QVERIFY(botItem.value("author").toObject().value("isAdmin").toBool());
+    QVERIFY(!botItem.value("author").toObject().value("isOwner").toBool());
+    QVERIFY(!botItem.value("author").toObject().value("isAdmin").toBool());
     QTRY_VERIFY_WITH_TIMEOUT(events.contains("\"message\":\"!labirin\""), 2000);
 
     const QByteArray gift = sendRequest(
