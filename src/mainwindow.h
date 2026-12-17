@@ -3,6 +3,7 @@
 #include "credential_store.h"
 #include "games/labirin/labirin_game_engine.h"
 #include "games/labirin/labirin_history_store.h"
+#include "games/mediashare/media_share_engine.h"
 #include "games/quiz/quiz_engine.h"
 #include "games/quiz/quiz_question_generator.h"
 #include "games/siapa/siapa_engine.h"
@@ -54,6 +55,7 @@ private:
     QWidget *createSiapaPage();
     QWidget *createQuizPage();
     QWidget *createVotingPage();
+    QWidget *createMediaSharePage();
     void applySettings(const AppSettings &settings);
     void saveSettings();
     void refreshCredentialStatus();
@@ -62,6 +64,7 @@ private:
     void refreshSiapaPage();
     void refreshQuizPage();
     void refreshVotingPage();
+    void refreshMediaSharePage();
     void joinLabirinPlayer();
     void moveLabirinPlayer();
 
@@ -76,6 +79,7 @@ private:
     games::QuizEngine quizEngine_;
     games::QuizQuestionGenerator quizQuestionGenerator_;
     games::VotingEngine votingEngine_;
+    games::MediaShareEngine mediaShareEngine_;
     LocalCompatibilityServer localServer_;
     QListWidget *navigation_ = nullptr;
     QStackedWidget *pages_ = nullptr;
@@ -102,7 +106,12 @@ private:
     QLabel *siapaStatus_ = nullptr;
     QLabel *quizStatus_ = nullptr;
     QLabel *votingStatus_ = nullptr;
+    QLabel *mediaShareStatus_ = nullptr;
     QLineEdit *votingOptions_ = nullptr;
+    QLineEdit *mediaShareUrl_ = nullptr;
+    QLineEdit *mediaShareUsername_ = nullptr;
+    QLineEdit *mediaShareMessage_ = nullptr;
+    QLineEdit *mediaShareRemoveId_ = nullptr;
     QLineEdit *siapaChatUser_ = nullptr;
     QLineEdit *siapaChatMessage_ = nullptr;
     QSpinBox *siapaLobbyDuration_ = nullptr;
@@ -111,6 +120,7 @@ private:
     QLineEdit *quizChatMessage_ = nullptr;
     QLineEdit *quizTopic_ = nullptr;
     QPlainTextEdit *votingPreview_ = nullptr;
+    QPlainTextEdit *mediaSharePreview_ = nullptr;
     QPlainTextEdit *quizQuestions_ = nullptr;
     QPlainTextEdit *quizPreview_ = nullptr;
     QLineEdit *labirinUsername_ = nullptr;
@@ -128,10 +138,19 @@ private:
     QPushButton *quizGenerateButton_ = nullptr;
     QPushButton *votingStartButton_ = nullptr;
     QPushButton *votingStopButton_ = nullptr;
+    QPushButton *mediaShareSubmitButton_ = nullptr;
+    QPushButton *mediaShareNextButton_ = nullptr;
+    QPushButton *mediaSharePauseButton_ = nullptr;
+    QPushButton *mediaShareResumeButton_ = nullptr;
+    QPushButton *mediaShareSkipButton_ = nullptr;
+    QPushButton *mediaShareStopButton_ = nullptr;
+    QPushButton *mediaShareClearButton_ = nullptr;
+    QPushButton *mediaShareRemoveButton_ = nullptr;
     QPushButton *siapaStartButton_ = nullptr;
     QPushButton *siapaStopButton_ = nullptr;
     QPushButton *siapaSendChatButton_ = nullptr;
     QNetworkAccessManager *networkAccessManager_ = nullptr;
+    QSpinBox *mediaShareDuration_ = nullptr;
 };
 
 } // namespace jule

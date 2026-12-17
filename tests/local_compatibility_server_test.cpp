@@ -96,6 +96,7 @@ class LocalCompatibilityServerTest final : public QObject
 private slots:
     void servesHealthAndOverlayAssets();
     void exposesLabirinStateAndActions();
+    void servesMediaShareQueueActions();
     void rejectsCrossOriginActions();
     void rejectsTraversalPaths();
     void acceptsFragmentedLargeRequestBodies();
@@ -185,6 +186,88 @@ void LocalCompatibilityServerTest::exposesLabirinStateAndActions()
     QCOMPARE(botPayload.value("labirinAction").toObject()
         .value("accepted").toBool(), true);
     QCOMPARE(engine.players().count(), 1);
+}
+
+void LocalCompatibilityServerTest::servesMediaShareQueueActions()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::games::MediaShareEngine mediaShareEngine(
+        directory.filePath("media-share.json"));
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    server.setMediaShareEngine(&mediaShareEngine);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray submitted = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/mediashare/submit",
+            R"({"url":"https://youtu.be/dQw4w9WgXcQ?t=10","username":"viewer-one","message":"play this","durationSeconds":20})"));
+    QVERIFY(submitted.startsWith("HTTP/1.1 201 Created"));
+    const QJsonObject submitPayload = QJsonDocument::fromJson(
+        responseBody(submitted)).object();
+    QCOMPARE(submitPayload.value("success").toBool(), true);
+    QCOMPARE(submitPayload.value("item").toObject()
+        .value("platform").toString(), QString("youtube"));
+    QCOMPARE(submitPayload.value("state").toObject()
+        .value("queue").toArray().size(), 1);
+    const QByteArray secondSubmitted = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/mediashare/submit",
+            R"({"url":"https://open.spotify.com/track/0123456789012345678901","username":"viewer-two","durationSeconds":20})"));
+    QVERIFY(secondSubmitted.startsWith("HTTP/1.1 201 Created"));
+    const QJsonObject secondPayload = QJsonDocument::fromJson(
+        responseBody(secondSubmitted)).object();
+    const QString secondItemId = secondPayload.value("item").toObject()
+        .value("id").toString();
+    const QByteArray mediaState = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/mediashare/state"));
+    QVERIFY(mediaState.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(mediaState)).object()
+        .value("queue").toArray().size(), 2);
+    const QByteArray overlayState = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/overlay"));
+    QVERIFY(overlayState.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(overlayState)).object()
+        .value("mediaShare").toObject().value("queue").toArray().size(), 2);
+    const QByteArray removed = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "DELETE",
+            QByteArray("/api/mediashare/queue/") + secondItemId.toUtf8()));
+    QVERIFY(removed.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(removed)).object()
+        .value("state").toObject().value("queue").toArray().size(), 1);
+
+    const QByteArray next = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/mediashare/control/next",
+            "{}"));
+    QVERIFY(next.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(next)).object()
+        .value("state").toObject().value("playbackStatus").toString(),
+        QString("playing"));
+
+    const QByteArray invalid = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/mediashare/submit",
+            R"({"url":"https://127.0.0.1/private","username":"viewer-two","durationSeconds":20})"));
+    QVERIFY(invalid.startsWith("HTTP/1.1 400 Bad Request"));
 }
 
 void LocalCompatibilityServerTest::rejectsCrossOriginActions()

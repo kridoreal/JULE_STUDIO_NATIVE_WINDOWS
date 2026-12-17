@@ -82,6 +82,11 @@ jobs:
             if (Test-Path siapa-history-test-output.txt) {
               Get-Content siapa-history-test-output.txt
             }
+            & build\Release\MediaShareEngineTests.exe -v2 -o media-share-test-output.txt,txt
+            Write-Host "MediaShareEngineTests exit code: $LASTEXITCODE"
+            if (Test-Path media-share-test-output.txt) {
+              Get-Content media-share-test-output.txt
+            }
             exit 1
           }
 

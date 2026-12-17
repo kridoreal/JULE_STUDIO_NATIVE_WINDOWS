@@ -40,11 +40,13 @@ QByteArray reasonPhrase(int statusCode)
 {
     switch (statusCode) {
     case 200: return "OK";
+    case 201: return "Created";
     case 204: return "No Content";
     case 308: return "Permanent Redirect";
     case 400: return "Bad Request";
     case 403: return "Forbidden";
     case 404: return "Not Found";
+    case 409: return "Conflict";
     case 405: return "Method Not Allowed";
     case 413: return "Content Too Large";
     case 415: return "Unsupported Media Type";
@@ -241,6 +243,20 @@ void LocalCompatibilityServer::setVotingEngine(games::VotingEngine *votingEngine
     }
 }
 
+void LocalCompatibilityServer::setMediaShareEngine(
+    games::MediaShareEngine *mediaShareEngine)
+{
+    if (mediaShareEngine_) {
+        disconnect(mediaShareEngine_, &games::MediaShareEngine::stateChanged,
+                   this, &LocalCompatibilityServer::publishOverlayState);
+    }
+    mediaShareEngine_ = mediaShareEngine;
+    if (mediaShareEngine_) {
+        connect(mediaShareEngine_, &games::MediaShareEngine::stateChanged,
+                this, &LocalCompatibilityServer::publishOverlayState);
+    }
+}
+
 void LocalCompatibilityServer::acceptConnections()
 {
     while (server_.hasPendingConnections()) {
@@ -425,7 +441,8 @@ void LocalCompatibilityServer::dispatch(
     QTcpSocket *socket,
     const HttpRequest &request)
 {
-    if (request.method != "GET" && request.method != "HEAD" && request.method != "POST") {
+    if (request.method != "GET" && request.method != "HEAD" &&
+        request.method != "POST" && request.method != "DELETE") {
         respond(socket, 405, "application/json; charset=utf-8",
                 R"({"success":false,"reason":"method_not_allowed"})");
         return;
@@ -461,11 +478,24 @@ void LocalCompatibilityServer::dispatch(
         }
     }
 
-    if (request.method == "POST") {
+    if (request.method == "POST" || request.method == "DELETE") {
         if (!validateOrigin(request)) {
             reject(socket, 403, "cross_origin_request");
             return;
         }
+    }
+
+    if (request.method == "DELETE") {
+        const QString prefix = QStringLiteral("/api/mediashare/queue/");
+        if (path.startsWith(prefix)) {
+            serveMediaShareRemove(socket, path.mid(prefix.size()));
+            return;
+        }
+        respondJson(socket, 404, {{"success", false}, {"reason", "not_found"}});
+        return;
+    }
+
+    if (request.method == "POST") {
         if (path == "/api/config") {
             serveConfig(socket, request.body, false);
             return;
@@ -504,6 +534,16 @@ void LocalCompatibilityServer::dispatch(
             serveQuizAction(socket, request.body);
             return;
         }
+        if (path == "/api/mediashare/submit") {
+            serveMediaShareSubmit(socket, request.body);
+            return;
+        }
+        if (path.startsWith("/api/mediashare/control/")) {
+            serveMediaShareControl(
+                socket,
+                path.mid(QStringLiteral("/api/mediashare/control/").size()));
+            return;
+        }
         respondJson(socket, 404, {{"success", false}, {"reason", "not_found"}});
         return;
     }
@@ -511,6 +551,14 @@ void LocalCompatibilityServer::dispatch(
     const bool headOnly = request.method == "HEAD";
     if (path == "/api/config") {
         serveConfig(socket, {}, true, headOnly);
+        return;
+    }
+    if (path == "/api/mediashare/state") {
+        if (!mediaShareEngine_) {
+            reject(socket, 503, "mediashare_unavailable");
+            return;
+        }
+        respondJson(socket, 200, mediaShareEngine_->publicState(), headOnly);
         return;
     }
     if (path == "/api/chat/recent" || path == "/overlay/chat/recent") {
@@ -884,6 +932,109 @@ void LocalCompatibilityServer::serveVotingAction(
         return;
     }
     reject(socket, 400, "invalid_voting_action");
+}
+
+void LocalCompatibilityServer::serveMediaShareSubmit(
+    QTcpSocket *socket,
+    const QByteArray &body)
+{
+    if (!mediaShareEngine_) {
+        reject(socket, 503, "mediashare_unavailable");
+        return;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        reject(socket, 400, "invalid_mediashare_request");
+        return;
+    }
+    const QJsonObject input = document.object();
+    for (const QString &key : input.keys()) {
+        if (key != "url" && key != "username" &&
+            key != "message" && key != "durationSeconds") {
+            reject(socket, 400, "unsupported_mediashare_field");
+            return;
+        }
+    }
+    if (!input.value("durationSeconds").isDouble()) {
+        reject(socket, 400, "invalid_mediashare_duration");
+        return;
+    }
+    const double duration = input.value("durationSeconds").toDouble();
+    if (!std::isfinite(duration) || std::floor(duration) != duration) {
+        reject(socket, 400, "invalid_mediashare_duration");
+        return;
+    }
+    const games::MediaShareResult result = mediaShareEngine_->submit(
+        input.value("url").toString(),
+        input.value("username").toString(),
+        input.value("message").toString(),
+        static_cast<int>(duration));
+    if (!result.success) {
+        const int status = result.reason == QStringLiteral("queue_full") ? 409
+            : result.reason == QStringLiteral("storage_error") ? 503
+            : 400;
+        respondJson(socket, status, {
+            {"success", false},
+            {"reason", result.reason},
+            {"message", result.message}
+        });
+        return;
+    }
+    respondJson(socket, 201, {
+        {"success", true},
+        {"message", result.message},
+        {"item", result.item},
+        {"state", mediaShareEngine_->publicState()}
+    });
+}
+
+void LocalCompatibilityServer::serveMediaShareControl(
+    QTcpSocket *socket,
+    const QString &action)
+{
+    if (!mediaShareEngine_) {
+        reject(socket, 503, "mediashare_unavailable");
+        return;
+    }
+    const QVariantMap result = mediaShareEngine_->control(action);
+    if (!result.value("success").toBool()) {
+        const QString reason = result.value("reason").toString();
+        const int status = reason == QStringLiteral("unknown_action") ? 400
+            : reason == QStringLiteral("storage_error") ? 503
+            : 409;
+        respondJson(socket, status, result);
+        return;
+    }
+    respondJson(socket, 200, result);
+}
+
+void LocalCompatibilityServer::serveMediaShareRemove(
+    QTcpSocket *socket,
+    const QString &id)
+{
+    if (!mediaShareEngine_) {
+        reject(socket, 503, "mediashare_unavailable");
+        return;
+    }
+    static const QRegularExpression uuidExpression(
+        QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
+    if (!uuidExpression.match(id).hasMatch()) {
+        reject(socket, 400, "invalid_mediashare_item_id");
+        return;
+    }
+    if (!mediaShareEngine_->removeQueuedItem(id)) {
+        if (!mediaShareEngine_->publicState().value("storageError").toString().isEmpty()) {
+            reject(socket, 503, "mediashare_storage_error");
+            return;
+        }
+        reject(socket, 404, "mediashare_item_not_found");
+        return;
+    }
+    respondJson(socket, 200, {
+        {"success", true},
+        {"state", mediaShareEngine_->publicState()}
+    });
 }
 
 void LocalCompatibilityServer::serveSiapaAction(
@@ -2029,22 +2180,23 @@ void LocalCompatibilityServer::openEventStream(QTcpSocket *socket, const QUrl &u
 
 QVariantMap LocalCompatibilityServer::currentOverlayState() const
 {
+    QVariantMap state;
     if (siapaEngine_ && siapaEngine_->isActive()) {
-        QVariantMap state = siapaEngine_->publicState();
+        state = siapaEngine_->publicState();
         state.insert("mode", QStringLiteral("siapa"));
-        return state;
+    } else if (votingEngine_ &&
+               (votingEngine_->isActive() || votingEngine_->isShowingFinalResult())) {
+        state = votingEngine_->publicState();
+    } else if (quizEngine_ && quizEngine_->hasVisibleState()) {
+        state = quizEngine_->publicState();
+    } else {
+        state = gameEngine_.publicState();
+        if (historyStore_) {
+            state.insert("allTimeLeaderboard", historyStore_->leaderboard(10));
+        }
     }
-    if (votingEngine_ &&
-        (votingEngine_->isActive() || votingEngine_->isShowingFinalResult())) {
-        return votingEngine_->publicState();
-    }
-    if (quizEngine_ && quizEngine_->hasVisibleState()) {
-        return quizEngine_->publicState();
-    }
-
-    QVariantMap state = gameEngine_.publicState();
-    if (historyStore_) {
-        state.insert("allTimeLeaderboard", historyStore_->leaderboard(10));
+    if (mediaShareEngine_) {
+        state.insert("mediaShare", mediaShareEngine_->publicState());
     }
     return state;
 }

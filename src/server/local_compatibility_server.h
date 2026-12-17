@@ -3,6 +3,7 @@
 #include "credential_store.h"
 #include "games/labirin/labirin_game_engine.h"
 #include "games/labirin/labirin_history_store.h"
+#include "games/mediashare/media_share_engine.h"
 #include "games/quiz/quiz_engine.h"
 #include "games/siapa/siapa_engine.h"
 #include "games/voting/voting_engine.h"
@@ -44,6 +45,7 @@ public:
     void setSiapaEngine(games::SiapaEngine *siapaEngine);
     void setQuizEngine(games::QuizEngine *quizEngine);
     void setVotingEngine(games::VotingEngine *votingEngine);
+    void setMediaShareEngine(games::MediaShareEngine *mediaShareEngine);
 
 private:
     struct HttpRequest
@@ -75,6 +77,9 @@ private:
     void serveSiapaAction(QTcpSocket *socket, const QByteArray &body);
     void serveQuizAction(QTcpSocket *socket, const QByteArray &body);
     void serveVotingAction(QTcpSocket *socket, const QByteArray &body);
+    void serveMediaShareSubmit(QTcpSocket *socket, const QByteArray &body);
+    void serveMediaShareControl(QTcpSocket *socket, const QString &action);
+    void serveMediaShareRemove(QTcpSocket *socket, const QString &id);
     void openChatEventStream(QTcpSocket *socket);
     QVariantList recentChatMessages(int limit) const;
     void publishChatEvent(const QByteArray &eventName, const QVariantMap &payload);
@@ -100,6 +105,7 @@ private:
     games::SiapaEngine *siapaEngine_ = nullptr;
     games::QuizEngine *quizEngine_ = nullptr;
     games::VotingEngine *votingEngine_ = nullptr;
+    games::MediaShareEngine *mediaShareEngine_ = nullptr;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
     SettingsStore *settingsStore_ = nullptr;
     CredentialStore *credentialStore_ = nullptr;

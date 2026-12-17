@@ -40,6 +40,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/games/labirin/labirin_history_store.h
     src/games/labirin/player_manager.cpp
     src/games/labirin/player_manager.h
+    src/games/mediashare/media_share_engine.cpp
+    src/games/mediashare/media_share_engine.h
     src/games/voting/voting_engine.cpp
     src/games/voting/voting_engine.h
     src/server/local_compatibility_server.cpp
@@ -153,6 +155,8 @@ if(BUILD_TESTING)
         src/games/labirin/maze_generator.h
         src/games/labirin/player_manager.cpp
         src/games/labirin/player_manager.h
+        src/games/mediashare/media_share_engine.cpp
+        src/games/mediashare/media_share_engine.h
         src/games/voting/voting_engine.cpp
         src/games/voting/voting_engine.h
         src/server/local_compatibility_server.cpp
@@ -180,6 +184,15 @@ if(BUILD_TESTING)
     target_include_directories(VotingEngineTests PRIVATE src)
     target_link_libraries(VotingEngineTests PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME VotingEngineTests COMMAND VotingEngineTests)
+
+    qt_add_executable(MediaShareEngineTests
+        src/games/mediashare/media_share_engine.cpp
+        src/games/mediashare/media_share_engine.h
+        tests/media_share_engine_test.cpp
+    )
+    target_include_directories(MediaShareEngineTests PRIVATE src)
+    target_link_libraries(MediaShareEngineTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME MediaShareEngineTests COMMAND MediaShareEngineTests)
 
     qt_add_executable(QuizEngineTests
         src/games/quiz/quiz_engine.cpp

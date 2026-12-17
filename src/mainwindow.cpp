@@ -51,6 +51,8 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
       siapaHistoryStore_(QDir(appDataDirectory_).filePath("siapa-history.json")),
       quizQuestionGenerator_(
           QDir(appDataDirectory_).filePath("quiz-questions.json")),
+      mediaShareEngine_(
+          QDir(appDataDirectory_).filePath("media-share.json")),
       localServer_(
           labirinGame_,
           QDir(QCoreApplication::applicationDirPath()).filePath("resources/overlay"),
@@ -73,6 +75,13 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     localServer_.setSiapaEngine(&siapaEngine_);
     localServer_.setQuizEngine(&quizEngine_);
     localServer_.setVotingEngine(&votingEngine_);
+    localServer_.setMediaShareEngine(&mediaShareEngine_);
+    connect(&mediaShareEngine_, &games::MediaShareEngine::stateChanged,
+            this, &MainWindow::refreshMediaSharePage);
+    connect(&mediaShareEngine_, &games::MediaShareEngine::persistenceError,
+            this, [this](const QString &message) {
+        statusBar()->showMessage(tr("Media Share: %1").arg(message), 15000);
+    });
     networkAccessManager_ = new QNetworkAccessManager(this);
     setupTrayIcon();
 
@@ -118,12 +127,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     pages_->addWidget(createSiapaPage());
     pages_->addWidget(createQuizPage());
     pages_->addWidget(createVotingPage());
-    pages_->addWidget(createPage(
-        tr("Media Share"),
-        tr("Queue Media Share, provider, dan Throwables belum dipindahkan."),
-        {
-            tr("Model queue, validasi, persistence, dan event overlay memerlukan compatibility tests.")
-        }));
+    pages_->addWidget(createMediaSharePage());
     pages_->addWidget(createPage(
         tr("OBS Overlays"),
         tr("Aset web disajikan server loopback; kompatibilitas saat ini mencakup HTTP dan SSE."),
@@ -414,6 +418,121 @@ QWidget *MainWindow::createVotingPage()
     });
 
     refreshVotingPage();
+    return page;
+}
+
+QWidget *MainWindow::createMediaSharePage()
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 28, 36, 24);
+    layout->setSpacing(12);
+
+    auto *heading = new QLabel(tr("Media Share"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(22);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+
+    auto *description = new QLabel(
+        tr("Antrean lokal YouTube, TikTok, dan Spotify dengan validasi URL, kontrol, riwayat atomik, dan state overlay. Pembayaran, moderasi cloud, provider metadata, dan playback OBS belum dipindahkan."),
+        page);
+    description->setWordWrap(true);
+    layout->addWidget(description);
+
+    auto *form = new QFormLayout();
+    mediaShareUrl_ = new QLineEdit(page);
+    mediaShareUrl_->setMaxLength(2048);
+    mediaShareUrl_->setPlaceholderText(
+        tr("HTTPS YouTube, TikTok video publik, atau Spotify track/episode"));
+    mediaShareUsername_ = new QLineEdit(QStringLiteral("studio_host"), page);
+    mediaShareUsername_->setMaxLength(64);
+    mediaShareMessage_ = new QLineEdit(page);
+    mediaShareMessage_->setMaxLength(140);
+    mediaShareDuration_ = new QSpinBox(page);
+    mediaShareDuration_->setRange(5, 120);
+    mediaShareDuration_->setValue(15);
+    form->addRow(tr("URL media"), mediaShareUrl_);
+    form->addRow(tr("Pengguna"), mediaShareUsername_);
+    form->addRow(tr("Pesan"), mediaShareMessage_);
+    form->addRow(tr("Durasi permintaan (detik)"), mediaShareDuration_);
+    layout->addLayout(form);
+
+    mediaShareSubmitButton_ = new QPushButton(tr("Tambahkan ke antrean"), page);
+    layout->addWidget(mediaShareSubmitButton_);
+
+    auto *controls = new QHBoxLayout();
+    mediaShareNextButton_ = new QPushButton(tr("Aktifkan berikutnya"), page);
+    mediaSharePauseButton_ = new QPushButton(tr("Jeda status"), page);
+    mediaShareResumeButton_ = new QPushButton(tr("Lanjutkan status"), page);
+    mediaShareSkipButton_ = new QPushButton(tr("Lewati aktif"), page);
+    mediaShareStopButton_ = new QPushButton(tr("Hentikan aktif"), page);
+    mediaShareClearButton_ = new QPushButton(tr("Kosongkan antrean"), page);
+    controls->addWidget(mediaShareNextButton_);
+    controls->addWidget(mediaSharePauseButton_);
+    controls->addWidget(mediaShareResumeButton_);
+    controls->addWidget(mediaShareSkipButton_);
+    controls->addWidget(mediaShareStopButton_);
+    controls->addWidget(mediaShareClearButton_);
+    layout->addLayout(controls);
+
+    auto *removeRow = new QHBoxLayout();
+    mediaShareRemoveId_ = new QLineEdit(page);
+    mediaShareRemoveId_->setPlaceholderText(tr("ID item antrean"));
+    mediaShareRemoveButton_ = new QPushButton(tr("Hapus item antrean"), page);
+    removeRow->addWidget(mediaShareRemoveId_, 1);
+    removeRow->addWidget(mediaShareRemoveButton_);
+    layout->addLayout(removeRow);
+
+    mediaShareStatus_ = new QLabel(page);
+    mediaShareStatus_->setWordWrap(true);
+    layout->addWidget(mediaShareStatus_);
+    mediaSharePreview_ = new QPlainTextEdit(page);
+    mediaSharePreview_->setReadOnly(true);
+    mediaSharePreview_->setPlaceholderText(
+        tr("State antrean dan riwayat Media Share akan tampil di sini."));
+    layout->addWidget(mediaSharePreview_, 1);
+
+    connect(mediaShareSubmitButton_, &QPushButton::clicked, this, [this] {
+        const auto result = mediaShareEngine_.submit(
+            mediaShareUrl_->text(),
+            mediaShareUsername_->text(),
+            mediaShareMessage_->text(),
+            mediaShareDuration_->value());
+        mediaShareStatus_->setText(
+            result.success ? result.message : tr("%1: %2")
+                .arg(result.reason, result.message));
+        if (result.success) {
+            mediaShareUrl_->clear();
+            mediaShareMessage_->clear();
+        }
+    });
+
+    const auto connectControl = [this](QPushButton *button, const QString &action) {
+        connect(button, &QPushButton::clicked, this, [this, action] {
+            const QVariantMap result = mediaShareEngine_.control(action);
+            if (!result.value("success").toBool()) {
+                mediaShareStatus_->setText(
+                    tr("Aksi ditolak: %1").arg(result.value("reason").toString()));
+            }
+        });
+    };
+    connectControl(mediaShareNextButton_, QStringLiteral("next"));
+    connectControl(mediaSharePauseButton_, QStringLiteral("pause"));
+    connectControl(mediaShareResumeButton_, QStringLiteral("resume"));
+    connectControl(mediaShareSkipButton_, QStringLiteral("skip"));
+    connectControl(mediaShareStopButton_, QStringLiteral("stop"));
+    connectControl(mediaShareClearButton_, QStringLiteral("clear"));
+    connect(mediaShareRemoveButton_, &QPushButton::clicked, this, [this] {
+        if (!mediaShareEngine_.removeQueuedItem(mediaShareRemoveId_->text().trimmed())) {
+            mediaShareStatus_->setText(tr("Item tidak ditemukan atau penyimpanan gagal."));
+            return;
+        }
+        mediaShareRemoveId_->clear();
+    });
+
+    refreshMediaSharePage();
     return page;
 }
 
@@ -820,6 +939,40 @@ void MainWindow::refreshLabirinHistory()
             tr("Riwayat Labirin gagal dimuat: %1").arg(QString::fromUtf8(error.what())),
             10000);
     }
+}
+
+void MainWindow::refreshMediaSharePage()
+{
+    if (!mediaShareStatus_ || !mediaSharePreview_) {
+        return;
+    }
+    const QVariantMap state = mediaShareEngine_.publicState();
+    mediaSharePreview_->setPlainText(QString::fromUtf8(
+        QJsonDocument::fromVariant(QVariant(state)).toJson(QJsonDocument::Indented)));
+    const QString storageError = state.value("storageError").toString();
+    if (!storageError.isEmpty()) {
+        mediaShareStatus_->setText(storageError);
+    } else {
+        mediaShareStatus_->setText(
+            tr("Status: %1 · antrean: %2 · riwayat: %3")
+                .arg(state.value("playbackStatus").toString())
+                .arg(state.value("queue").toList().size())
+                .arg(state.value("history").toList().size()));
+    }
+    const bool current = !state.value("current").toMap().isEmpty();
+    const bool queueAvailable = !state.value("queue").toList().isEmpty();
+    const QString playbackStatus = state.value("playbackStatus").toString();
+    mediaShareSubmitButton_->setEnabled(storageError.isEmpty());
+    mediaShareNextButton_->setEnabled(storageError.isEmpty() && queueAvailable);
+    mediaSharePauseButton_->setEnabled(
+        storageError.isEmpty() && current && playbackStatus == QStringLiteral("playing"));
+    mediaShareResumeButton_->setEnabled(
+        storageError.isEmpty() && current && playbackStatus == QStringLiteral("paused"));
+    mediaShareSkipButton_->setEnabled(storageError.isEmpty() && current);
+    mediaShareStopButton_->setEnabled(storageError.isEmpty() && current);
+    mediaShareClearButton_->setEnabled(
+        storageError.isEmpty() && queueAvailable);
+    mediaShareRemoveButton_->setEnabled(storageError.isEmpty() && queueAvailable);
 }
 
 void MainWindow::refreshLabirinGame()
