@@ -190,6 +190,10 @@ LocalCompatibilityServer::LocalCompatibilityServer(
         }
         publishChatEvent(type.toUtf8(), payload);
     });
+    connect(&speechTranscriptionManager_, &SpeechTranscriptionManager::captionReceived,
+            this, [this](const QVariantMap &caption) {
+        publishChatEvent("speech-caption", caption);
+    });
     connect(&warzoneEngine_, &games::WarzoneEngine::stateChanged,
             this, &LocalCompatibilityServer::publishOverlayState);
     connect(&interactionWarEngine_, &games::InteractionWarEngine::eventOccurred,
@@ -803,6 +807,37 @@ void LocalCompatibilityServer::dispatch(
     }
 
     if (request.method == "POST") {
+        if (path == "/api/speech/start") {
+            if (!credentialStore_) {
+                reject(socket, 503, "credential_store_unavailable");
+                return;
+            }
+            const auto apiKey =
+                credentialStore_->read(CredentialId::DeepgramApiKey);
+            if (!apiKey) {
+                reject(socket, 409, "deepgram_api_key_required");
+                return;
+            }
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            const QString language = document.isObject()
+                ? document.object().value("language").toString("id")
+                : QString("id");
+            const bool started =
+                speechTranscriptionManager_.start(*apiKey, language);
+            respondJson(socket, started ? 200 : 409, {
+                {"success", started},
+                {"state", speechTranscriptionManager_.state()}
+            });
+            return;
+        }
+        if (path == "/api/speech/stop") {
+            speechTranscriptionManager_.stop();
+            respondJson(socket, 200, {
+                {"success", true},
+                {"state", speechTranscriptionManager_.state()}
+            });
+            return;
+        }
         if (path == "/api/singer/action") {
             const QJsonDocument document = QJsonDocument::fromJson(request.body);
             if (!document.isObject()) {
@@ -1157,6 +1192,10 @@ void LocalCompatibilityServer::dispatch(
     }
 
     const bool headOnly = request.method == "HEAD";
+    if (path == "/api/speech/state") {
+        respondJson(socket, 200, speechTranscriptionManager_.state(), headOnly);
+        return;
+    }
     if (path == "/api/singer/state") {
         respondJson(socket, 200, singerEngine_.publicState(), headOnly);
         return;

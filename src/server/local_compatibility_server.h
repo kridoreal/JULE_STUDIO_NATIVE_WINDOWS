@@ -11,6 +11,7 @@
 #include "settings_store.h"
 #include "windows_sapi_tts.h"
 #include "live_bridge_manager.h"
+#include "speech_transcription_manager.h"
 #include "games/tts/tts_engine.h"
 #include "games/warzone/warzone_engine.h"
 #include "games/interaction_war/interaction_war_engine.h"
@@ -135,6 +136,7 @@ private:
     HostedCloudClient *hostedCloudClient_ = nullptr;
     WindowsSapiTts windowsSapiTts_;
     LiveBridgeManager liveBridgeManager_;
+    SpeechTranscriptionManager speechTranscriptionManager_;
     games::TtsEngine ttsEngine_;
     games::WarzoneEngine warzoneEngine_;
     games::InteractionWarEngine interactionWarEngine_;

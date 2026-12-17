@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.6 REQUIRED COMPONENTS Network Widgets)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Network Widgets Multimedia)
 
 qt_standard_project_setup()
 
@@ -58,6 +58,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/windows_sapi_tts.h
     src/live_bridge_manager.cpp
     src/live_bridge_manager.h
+    src/speech_transcription_manager.cpp
+    src/speech_transcription_manager.h
     src/games/tts/tts_engine.cpp
     src/games/tts/tts_engine.h
     src/games/warzone/warzone_engine.cpp
@@ -71,7 +73,7 @@ qt_add_executable(JuleStudioNative WIN32
 )
 
 target_include_directories(JuleStudioNative PRIVATE src)
-target_link_libraries(JuleStudioNative PRIVATE Qt6::Network Qt6::Widgets)
+target_link_libraries(JuleStudioNative PRIVATE Qt6::Network Qt6::Widgets Qt6::Multimedia)
 if(WIN32)
     target_link_libraries(JuleStudioNative PRIVATE Advapi32)
 endif()
@@ -242,6 +244,8 @@ if(BUILD_TESTING)
         src/windows_sapi_tts.h
         src/live_bridge_manager.cpp
         src/live_bridge_manager.h
+        src/speech_transcription_manager.cpp
+        src/speech_transcription_manager.h
         src/games/tts/tts_engine.cpp
         src/games/tts/tts_engine.h
         src/games/warzone/warzone_engine.cpp
@@ -258,6 +262,7 @@ if(BUILD_TESTING)
     target_link_libraries(LocalCompatibilityServerTests PRIVATE
         Qt6::Core
         Qt6::Network
+        Qt6::Multimedia
         Qt6::Test
     )
     if(WIN32)
