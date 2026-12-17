@@ -166,6 +166,24 @@ bool SiapaEngine::handlePlayerInput(
             player.action = QStringLiteral("kiri");
         } else if (input == "!kanan" || input == "kanan") {
             player.action = QStringLiteral("kanan");
+        } else if (input.size() == 1 && input.at(0) >= '1' && input.at(0) <= '4') {
+            const QVariantList choices =
+                currentRound_.challenge.value("choices").toList();
+            const int choiceIndex = input.at(0).digitValue() - 1;
+            if (choiceIndex < 0 ||
+                choiceIndex >= static_cast<int>(choices.size())) {
+                return false;
+            }
+            const QString choice =
+                choices.at(choiceIndex).toString().trimmed().toLower();
+            if (choice == "kiri" || choice == "!kiri" ||
+                choice == "kanan" || choice == "!kanan") {
+                player.action = choice.startsWith("!")
+                    ? choice.mid(1)
+                    : choice;
+            } else {
+                return false;
+            }
         } else {
             return false;
         }

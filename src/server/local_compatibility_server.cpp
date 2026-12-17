@@ -141,6 +141,12 @@ LocalCompatibilityServer::LocalCompatibilityServer(
     connect(&heartbeatTimer_, &QTimer::timeout,
             this, &LocalCompatibilityServer::sendHeartbeat);
     heartbeatTimer_.setInterval(15000);
+    connect(&liveBridgeManager_, &LiveBridgeManager::eventReceived,
+            this, [this](const QString &type, const QVariantMap &payload) {
+        publishChatEvent(
+            type.toUtf8(),
+            payload);
+    });
 }
 
 LocalCompatibilityServer::~LocalCompatibilityServer()
@@ -746,6 +752,67 @@ void LocalCompatibilityServer::dispatch(
     }
 
     if (request.method == "POST") {
+        if (path == "/api/tts/action") {
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            if (!document.isObject()) {
+                reject(socket, 400, "invalid_json");
+                return;
+            }
+            const QJsonObject input = document.object();
+            const QString action =
+                input.value("action").toString().trimmed().toLower();
+            games::TtsOperation result;
+            if (action == "start") {
+                result = ttsEngine_.start(input.value("theme").toString());
+            } else if (action == "stop") {
+                result = ttsEngine_.stop();
+            } else if (action == "pause") {
+                result = ttsEngine_.pause();
+            } else if (action == "resume") {
+                result = ttsEngine_.resume();
+            } else if (action == "next") {
+                result = ttsEngine_.nextRound();
+            } else {
+                reject(socket, 400, "invalid_tts_action");
+                return;
+            }
+            respondJson(socket, result.success ? 200 : 409, {
+                {"success", result.success},
+                {"reason", result.reason},
+                {"message", result.message},
+                {"state", ttsEngine_.publicState()}
+            });
+            return;
+        }
+        if (path == "/api/live/start") {
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            if (!document.isObject()) {
+                reject(socket, 400, "invalid_json");
+                return;
+            }
+            const QJsonObject input = document.object();
+            const QString platform =
+                input.value("platform").toString().trimmed().toLower();
+            const QString target =
+                input.value(platform == "tiktok" ? "username" : "live")
+                    .toString().trimmed();
+            const bool started = liveBridgeManager_.start(platform, target);
+            respondJson(socket, started ? 200 : 400, {
+                {"success", started},
+                {"platform", platform},
+                {"message", started
+                     ? "Live bridge started."
+                     : "Live bridge could not start."}
+            });
+            return;
+        }
+        if (path == "/api/live/stop") {
+            liveBridgeManager_.stop();
+            respondJson(socket, 200, {
+                {"success", true}, {"message", "Live bridge stopped."}
+            });
+            return;
+        }
         if (path == "/api/tts/sapi/synthesize") {
             const QJsonDocument document = QJsonDocument::fromJson(request.body);
             if (!document.isObject()) {
@@ -2444,6 +2511,12 @@ void LocalCompatibilityServer::serveChatSimulation(
     } else if (eventType == "chat" && quizEngine_ && quizEngine_->isActive()) {
         gameProcessed = true;
         quizAnswer = quizEngine_->checkAnswer(authorName, message);
+    } else if (eventType == "chat" && ttsEngine_.isActive()) {
+        const games::TtsAnswerResult ttsAnswer =
+            ttsEngine_.processChatAnswer(authorName, message);
+        if (ttsAnswer.correct) {
+            gameProcessed = true;
+        }
     }
 
     QVariantMap throwablesCommand;

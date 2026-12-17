@@ -56,6 +56,10 @@ qt_add_executable(JuleStudioNative WIN32
     src/settings_store.h
     src/windows_sapi_tts.cpp
     src/windows_sapi_tts.h
+    src/live_bridge_manager.cpp
+    src/live_bridge_manager.h
+    src/games/tts/tts_engine.cpp
+    src/games/tts/tts_engine.h
 )
 
 target_include_directories(JuleStudioNative PRIVATE src)
@@ -71,6 +75,26 @@ add_custom_command(TARGET JuleStudioNative POST_BUILD
         "$<TARGET_FILE_DIR:JuleStudioNative>/resources/overlay"
     VERBATIM
 )
+add_custom_command(TARGET JuleStudioNative POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/live-sidecar"
+        "$<TARGET_FILE_DIR:JuleStudioNative>/live-sidecar"
+    VERBATIM
+)
+add_custom_command(TARGET JuleStudioNative POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/package.json"
+        "$<TARGET_FILE_DIR:JuleStudioNative>/package.json"
+    VERBATIM
+)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/live-sidecar/node_modules")
+    add_custom_command(TARGET JuleStudioNative POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/live-sidecar/node_modules"
+            "$<TARGET_FILE_DIR:JuleStudioNative>/live-sidecar/node_modules"
+        VERBATIM
+    )
+endif()
 
 install(TARGETS JuleStudioNative
     RUNTIME DESTINATION .
@@ -208,6 +232,10 @@ if(BUILD_TESTING)
         src/settings_store.h
         src/windows_sapi_tts.cpp
         src/windows_sapi_tts.h
+        src/live_bridge_manager.cpp
+        src/live_bridge_manager.h
+        src/games/tts/tts_engine.cpp
+        src/games/tts/tts_engine.h
         tests/local_compatibility_server_test.cpp
     )
     target_include_directories(LocalCompatibilityServerTests PRIVATE src)
@@ -289,4 +317,13 @@ if(BUILD_TESTING)
     target_include_directories(SiapaHistoryStoreTests PRIVATE src)
     target_link_libraries(SiapaHistoryStoreTests PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME SiapaHistoryStoreTests COMMAND SiapaHistoryStoreTests)
+
+    qt_add_executable(TtsEngineTests
+        src/games/tts/tts_engine.cpp
+        src/games/tts/tts_engine.h
+        tests/tts_engine_test.cpp
+    )
+    target_include_directories(TtsEngineTests PRIVATE src)
+    target_link_libraries(TtsEngineTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME TtsEngineTests COMMAND TtsEngineTests)
 endif()

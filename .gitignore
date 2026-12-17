@@ -1,4 +1,7 @@
 /build/
+/build-*/
+/node_modules/
+/live-sidecar/node_modules/
 /package/
 /out/
 /cmake-build-*/

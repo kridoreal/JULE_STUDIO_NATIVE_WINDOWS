@@ -41,6 +41,17 @@ jobs:
           arch: win64_msvc2022_64
           cache: true
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install live sidecar dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Copy live sidecar dependencies
+        run: Copy-Item -Recurse -Force node_modules live-sidecar/node_modules
+
       - name: Configure
         run: cmake -S . -B build -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DBUILD_TESTING=ON
 

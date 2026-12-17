@@ -10,6 +10,8 @@
 #include "games/voting/voting_engine.h"
 #include "settings_store.h"
 #include "windows_sapi_tts.h"
+#include "live_bridge_manager.h"
+#include "games/tts/tts_engine.h"
 
 #include <QHash>
 #include <QObject>
@@ -125,6 +127,8 @@ private:
     games::ThrowablesEngine *throwablesEngine_ = nullptr;
     HostedCloudClient *hostedCloudClient_ = nullptr;
     WindowsSapiTts windowsSapiTts_;
+    LiveBridgeManager liveBridgeManager_;
+    games::TtsEngine ttsEngine_;
     QMetaObject::Connection throwablesSettingsConnection_;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
     SettingsStore *settingsStore_ = nullptr;
