@@ -63,7 +63,7 @@ void LabirinGameEngineTest::completingMazePublishesWinnerAndResult()
     QVERIFY(events.isValid());
 
     QVERIFY(engine.start("Tester", 15).success);
-    QVERIFY(engine.join("maze-winner").success);
+    QVERIFY(engine.join("maze-winner", {}, "tiktok", "tt-123").success);
     for (int tick = 0; tick < 63; ++tick) {
         QVERIFY(QMetaObject::invokeMethod(&engine, "onSecondTick", Qt::DirectConnection));
     }
@@ -91,10 +91,22 @@ void LabirinGameEngineTest::completingMazePublishesWinnerAndResult()
 
     bool sawWinner = false;
     bool sawResult = false;
+    bool sawJoinReward = false;
+    bool sawWinnerReward = false;
     for (const QList<QVariant> &event : events) {
         const QString name = event.at(0).toString();
         const QVariantMap payload = event.at(1).toMap();
         sawWinner = sawWinner || name == "LABIRIN_WINNER_DECLARED";
+        if (name == "LABIRIN_POINT_REWARD") {
+            const QVariantMap identity = payload.value("identity").toMap();
+            QCOMPARE(identity.value("platform").toString(), QString("tiktok"));
+            QCOMPARE(identity.value("platformUserId").toString(), QString("tt-123"));
+            sawJoinReward = sawJoinReward ||
+                payload.value("idempotencyKey").toString().startsWith("labirin_join_");
+            sawWinnerReward = sawWinnerReward ||
+                (payload.value("points").toInt() == 1000 &&
+                 payload.value("idempotencyKey").toString().startsWith("labirin_win_"));
+        }
         if (name == "LABIRIN_GAME_RESULT_READY") {
             sawResult = true;
             QCOMPARE(payload.value("totalPlayers").toInt(), 1);
@@ -103,6 +115,8 @@ void LabirinGameEngineTest::completingMazePublishesWinnerAndResult()
     }
     QVERIFY(sawWinner);
     QVERIFY(sawResult);
+    QVERIFY(sawJoinReward);
+    QVERIFY(sawWinnerReward);
 }
 
 QTEST_GUILESS_MAIN(LabirinGameEngineTest)

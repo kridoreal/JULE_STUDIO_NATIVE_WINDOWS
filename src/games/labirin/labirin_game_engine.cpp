@@ -148,7 +148,11 @@ GameOperationResult LabirinGameEngine::start(const QString &initiator, int custo
     };
 }
 
-PlayerResult LabirinGameEngine::join(const QString &username, const QString &avatarUrl)
+PlayerResult LabirinGameEngine::join(
+    const QString &username,
+    const QString &avatarUrl,
+    const QString &platform,
+    const QString &platformUserId)
 {
     if (!isActive()) {
         return {.reason = "game_not_active"};
@@ -158,7 +162,7 @@ PlayerResult LabirinGameEngine::join(const QString &username, const QString &ava
     }
 
     PlayerResult result = playerManager_.addPlayer(
-        username, maze_->start, avatarUrl, clock_());
+        username, maze_->start, avatarUrl, clock_(), platform, platformUserId);
     if (!result.success) {
         return result;
     }
@@ -172,6 +176,12 @@ PlayerResult LabirinGameEngine::join(const QString &username, const QString &ava
         {"username", result.player->username},
         {"points", 10},
         {"reason", "Partisipasi Labirin"},
+        {"identity", QVariantMap{
+            {"platform", result.player->platform},
+            {"platformUserId", result.player->platformUserId},
+            {"username", result.player->username},
+            {"displayName", result.player->displayName}
+        }},
         {"idempotencyKey", "labirin_join_" + sessionId_ + "_" + result.player->username}
     });
     return result;
@@ -424,6 +434,12 @@ void LabirinGameEngine::finishPlayer(const Player &player)
         {"username", player.username},
         {"points", rewardPoints},
         {"reason", rewardDescription},
+        {"identity", QVariantMap{
+            {"platform", player.platform},
+            {"platformUserId", player.platformUserId},
+            {"username", player.username},
+            {"displayName", player.displayName}
+        }},
         {"idempotencyKey", "labirin_" + rewardId + "_" + sessionId_ + "_" + player.username}
     });
 

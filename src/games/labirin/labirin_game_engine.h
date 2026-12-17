@@ -41,7 +41,11 @@ public:
     GameOperationResult start(
         const QString &initiator = "Streamer",
         int customSize = 21);
-    PlayerResult join(const QString &username, const QString &avatarUrl = {});
+    PlayerResult join(
+        const QString &username,
+        const QString &avatarUrl = {},
+        const QString &platform = {},
+        const QString &platformUserId = {});
     PlayerResult movePlayer(const QString &username, const QString &direction);
     GameOperationResult stop(const QString &stoppedBy = "Streamer");
     GameOperationResult reset();

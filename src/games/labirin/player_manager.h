@@ -22,6 +22,8 @@ struct Player
     QString userId;
     QString username;
     QString displayName;
+    QString platform;
+    QString platformUserId;
     int x = 0;
     int y = 0;
     QString color;
@@ -65,7 +67,9 @@ public:
         const QString &rawUsername,
         Point startPosition,
         const QString &avatarUrl = {},
-        qint64 nowMs = -1);
+        qint64 nowMs = -1,
+        const QString &platform = {},
+        const QString &platformUserId = {});
 
     PlayerResult movePlayer(
         const QString &rawUsername,

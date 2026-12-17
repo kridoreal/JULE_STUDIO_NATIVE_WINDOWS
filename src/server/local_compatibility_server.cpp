@@ -3,6 +3,7 @@
 
 #include <QDateTime>
 #include <QCryptographicHash>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -125,7 +126,10 @@ LocalCompatibilityServer::LocalCompatibilityServer(
     connect(&server_, &QTcpServer::newConnection,
             this, &LocalCompatibilityServer::acceptConnections);
     connect(&gameEngine_, &labirin::LabirinGameEngine::eventOccurred,
-            this, [this] {
+            this, [this](const QString &eventName, const QVariantMap &payload) {
+        if (eventName == "LABIRIN_POINT_REWARD") {
+            applyLabirinPointReward(payload);
+        }
         if (votingEngine_ && votingEngine_->isShowingFinalResult()) {
             votingEngine_->dismissFinalResult();
             return;
@@ -297,6 +301,51 @@ void LocalCompatibilityServer::setHostedCloudClient(
     HostedCloudClient *hostedCloudClient)
 {
     hostedCloudClient_ = hostedCloudClient;
+}
+
+void LocalCompatibilityServer::applyLabirinPointReward(const QVariantMap &reward)
+{
+    const QVariantMap identity = reward.value("identity").toMap();
+    const QString idempotencyKey =
+        reward.value("idempotencyKey").toString().trimmed();
+    bool pointsOk = false;
+    const qlonglong points = reward.value("points").toLongLong(&pointsOk);
+    if (!pointsOk || points <= 0 || points > 1000000000 ||
+        identity.value("platform").toString().isEmpty() ||
+        identity.value("platformUserId").toString().isEmpty() ||
+        identity.value("username").toString().isEmpty() ||
+        idempotencyKey.isEmpty()) {
+        qWarning().noquote() << "Labirin points reward rejected: invalid reward payload.";
+        return;
+    }
+    if (!hostedCloudClient_) {
+        qWarning().noquote()
+            << "Labirin points reward not sent: JULE Cloud client unavailable.";
+        return;
+    }
+
+    QVariantMap transaction = identity;
+    transaction.insert("amount", points);
+    transaction.insert("source", "labirin");
+    transaction.insert("description", reward.value("reason").toString());
+    transaction.insert("eventId", idempotencyKey);
+    transaction.insert("idempotencyKey", idempotencyKey);
+    hostedCloudClient_->applyPoints(
+        transaction,
+        [idempotencyKey](bool requestSucceeded,
+                         QVariantMap result,
+                         QString errorMessage) {
+            if (requestSucceeded &&
+                (result.value("success").toBool() ||
+                 result.value("duplicate").toBool())) {
+                return;
+            }
+            const QString reason = result.value("reason").toString();
+            qWarning().noquote()
+                << QStringLiteral("Labirin points reward %1 failed: %2")
+                       .arg(idempotencyKey,
+                            errorMessage.isEmpty() ? reason : errorMessage);
+        });
 }
 
 void LocalCompatibilityServer::acceptConnections()
@@ -1117,7 +1166,11 @@ void LocalCompatibilityServer::serveLabirinAction(
             return;
         }
         result = playerResultToVariant(
-            gameEngine_.join(username),
+            gameEngine_.join(
+                username,
+                {},
+                input.value("platform").toString(),
+                input.value("platformUserId").toString()),
             gameEngine_.players().count());
     } else if (action == "move") {
         const QString direction = input.value("direction").toString().trimmed();
@@ -2065,7 +2118,11 @@ void LocalCompatibilityServer::serveChatSimulation(
             if (command == "join" || command == "!join" ||
                 command == "gabung" || command == "!gabung" ||
                 command == "masuk" || command == "!masuk") {
-                const labirin::PlayerResult joined = gameEngine_.join(authorName);
+                const labirin::PlayerResult joined = gameEngine_.join(
+                    authorName,
+                    {},
+                    platform,
+                    effectivePlatformUserId);
                 labirinAction = {
                     {"accepted", joined.success},
                     {"message", joined.reason}

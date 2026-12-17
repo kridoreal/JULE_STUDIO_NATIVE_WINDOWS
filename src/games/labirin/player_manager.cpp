@@ -46,7 +46,9 @@ PlayerResult PlayerManager::addPlayer(
     const QString &rawUsername,
     Point startPosition,
     const QString &avatarUrl,
-    qint64 nowMs)
+    qint64 nowMs,
+    const QString &platform,
+    const QString &platformUserId)
 {
     const QString username = normalizeUsername(rawUsername);
     if (username.isEmpty()) {
@@ -73,6 +75,13 @@ PlayerResult PlayerManager::addPlayer(
     player.userId = "p_" + QUuid::createUuid().toString(QUuid::WithoutBraces);
     player.username = username;
     player.displayName = username;
+    player.platform = platform.trimmed().toLower();
+    if (player.platform != "tiktok" && player.platform != "youtube") {
+        player.platform = "youtube";
+    }
+    player.platformUserId = platformUserId.trimmed().isEmpty()
+        ? username
+        : platformUserId.trimmed();
     player.x = startPosition.x;
     player.y = startPosition.y;
     player.color = kPlayerColors[colorIndex_++ % kPlayerColors.size()];
