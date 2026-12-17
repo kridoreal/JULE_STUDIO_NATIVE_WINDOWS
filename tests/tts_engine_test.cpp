@@ -20,6 +20,7 @@ private slots:
     void capsRoundsAtTen();
     void collectsAndVotesForThemes();
     void suppliesConfiguredWordCountsForEverySupportedTheme();
+    void fallbackUsesThemeSpecificWordBank();
     void hostCanSelectSupportedTheme();
     void configuresTtsDurationsAndRewards();
     void supportsFiveToEightWordsAndAvoidsRecentRepeats();
@@ -207,6 +208,30 @@ void TtsEngineTest::suppliesConfiguredWordCountsForEverySupportedTheme()
             QVERIFY(engine.stop().success);
         }
     }
+}
+
+void TtsEngineTest::fallbackUsesThemeSpecificWordBank()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.start("hewan langka").success);
+    const QSet<QString> themeWords = {
+        "BADAK", "PANDA", "TAPIR", "PENYU", "KAKAPO", "ANOA", "MALEO",
+        "KOMODO", "ELANG", "KALONG", "HARIMAU", "KUKANG", "TARSIUS",
+        "MERPATI", "BEKANTAN", "BABIRUSA", "JALAKBALI", "ORANGUTAN",
+        "CENDRAWASIH", "BADAKJAWA", "BADAKSUMATERA", "HARIMAUSUMATERA",
+        "PENYUBELIMBING", "GAJAHKALIMANTAN", "KUCINGMERAH", "RUSABAWEAN",
+        "PENYUHIJAU", "RUSA"
+    };
+    const QVariantList answers =
+        engine.publicState().value("answers").toList();
+    QVERIFY(std::any_of(
+        answers.cbegin(),
+        answers.cend(),
+        [&themeWords](const QVariant &entry) {
+            return themeWords.contains(
+                entry.toMap().value("answer").toString());
+        }));
+    QVERIFY(engine.stop().success);
 }
 
 void TtsEngineTest::hostCanSelectSupportedTheme()

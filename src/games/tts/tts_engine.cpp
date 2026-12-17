@@ -100,6 +100,82 @@ const QHash<QString, QVariantList> kThemeWords = {
     }},
 };
 
+const QHash<QString, QStringList> kSourceThemeWordBanks = {
+    {"dunia anime", {
+        "MANGA", "ANIME", "OTAKU", "NINJA", "JUTSU", "GOHAN", "NARUTO",
+        "SAKURA", "KATANA", "SHINOBI", "SENPAI", "HOKAGE", "CHAKRA",
+        "ANIMASI", "KARAKTER", "KUNOICHI", "AKATSUKI", "RASENGAN",
+        "KEMENANGAN", "PERTARUNGAN", "ANIMESHONEN", "JURUSRAHASIA",
+        "PENYIHIR"
+    }},
+    {"makanan indonesia", {
+        "NASI", "SATE", "SOTO", "TEMPE", "RAWON", "PEMPEK", "RENDANG",
+        "SAMBAL", "KERUPUK", "DENDENG", "LONTONG", "KETUPAT", "TAHUISI",
+        "MARTABAK", "KETOPRAK", "SERUNDENG", "NASIPADANG", "NASIKUNING",
+        "AYAMBAKAR", "AYAMGORENG", "IKANBAKAR", "SOPBUNTUT"
+    }},
+    {"hewan langka", {
+        "BADAK", "PANDA", "TAPIR", "PENYU", "KAKAPO", "ANOA", "MALEO",
+        "KOMODO", "ELANG", "KALONG", "HARIMAU", "KUKANG", "TARSIUS",
+        "MERPATI", "BEKANTAN", "BABIRUSA", "JALAKBALI", "ORANGUTAN",
+        "CENDRAWASIH", "BADAKJAWA", "BADAKSUMATERA", "HARIMAUSUMATERA",
+        "PENYUBELIMBING", "GAJAHKALIMANTAN", "KUCINGMERAH", "RUSABAWEAN",
+        "PENYUHIJAU"
+    }},
+    {"teknologi masa depan", {
+        "ROBOT", "DRONE", "CHIP", "DATA", "KABEL", "MESIN", "SENSOR",
+        "SERVER", "DIGITAL", "VIRTUAL", "BATERAI", "PROGRAM", "INOVASI",
+        "INTERNET", "KOMPUTER", "METAVERSE", "ALGORITMA", "OTOMATISASI",
+        "KECERDASAN", "NANOTEKNOLOGI", "JARINGAN", "ROBOTIKA",
+        "KOMPUTASI", "PEMBELAJARAN", "KECERDASANBUATAN", "OTONOM"
+    }},
+    {"mitologi nusantara", {
+        "NAGA", "DEWA", "RATU", "ARCA", "RAJA", "WAYANG", "GARUDA",
+        "BATARA", "RANGDA", "BARONG", "MANDALA", "PUSAKA", "BIDADARI",
+        "GATOTKACA", "NUSANTARA", "SILIWANGI", "KERAJAAN", "MAKHLUK",
+        "KERAJAANLANGIT", "MAHABHARATA", "KISAHLEGENDARIS",
+        "PENJAGAKERAJAAN", "PUNAKAWAN", "JAYABAYA", "KALIMASADA"
+    }},
+    {"dunia roblox", {
+        "BLOX", "OBBY", "BUILD", "NOOB", "ADMIN", "GAMES", "CODES",
+        "ROBUX", "AVATAR", "PLAYER", "KOSTUM", "KREATOR", "TYCOON",
+        "SERVER", "OBBYRUN", "BUILDER", "KARAKTER", "KOMUNITAS",
+        "PETUALANG", "PERMAINAN", "KUSTOMISASI", "MINIGAME",
+        "PENGALAMAN", "PENGEMBANGAN", "PERMAINANONLINE",
+        "DUNIAVIRTUAL", "KREATORGAME"
+    }},
+    {"planet dan antariksa", {
+        "BUMI", "MARS", "VENUS", "KOMET", "ORBIT", "PLANET", "BINTANG",
+        "SATELIT", "GALAKSI", "NEBULA", "KOSMOS", "ASTEROID", "METEORIT",
+        "ASTRONAUT", "TATASURYA", "GERHANA", "KOMETBESAR", "ANTARIKSA",
+        "LUBANGHITAM", "BINTANGNEUTRON", "PENJELAJAHANGKASA",
+        "GALAKSIANDROMEDA"
+    }},
+    {"legenda horor", {
+        "HANTU", "MALAM", "KUNTI", "SETAN", "KISAH", "POCONG", "MISTERI",
+        "KUBURAN", "KUNTIL", "PENJAGA", "GENDERUWO", "WEWEGOMBEL",
+        "PENAMPAKAN", "RUMAHANGKER", "MAKHLUK", "BAYANGAN", "PESUGIHAN",
+        "JELANGKUNG", "PENUNGGU", "KISAHMISTIS", "PENAMPAKANMALAM",
+        "HUTANANGKER", "KUNTILANAK", "MALAMJUMAT"
+    }},
+    {"game rpg", {
+        "QUEST", "LEVEL", "SKILL", "MAGE", "BOSS", "RUNE", "MANTRA",
+        "TAMENG", "DUNGEON", "PERISAI", "SENJATA", "RAMUAN", "KARAKTER",
+        "PETUALANG", "PENYIHIR", "PENGALAMAN", "PERTARUNGAN",
+        "KEMAMPUAN", "INVENTORI", "PENJELAJAH", "PENJELAJAHAN",
+        "PENYEMBUHAN", "PERTARUNGANBOSS", "PERJALANAN", "KEMENANGAN",
+        "PENAKLUKAN", "PENYELAMAT"
+    }},
+    {"transportasi", {
+        "RODA", "TRUK", "MOBIL", "MOTOR", "KAPAL", "TAKSI", "JALAN",
+        "KERETA", "SEPEDA", "KEMUDI", "PESAWAT", "BANDARA", "TERMINAL",
+        "PENERBANGAN", "LOKOMOTIF", "PELABUHAN", "KERETALISTRIK",
+        "KERETACEPAT", "ANGKUTANUMUM", "KENDARAANLISTRIK", "PESAWATJET",
+        "KAPALSELAM", "KENDARAAN", "BISSEKOLAH", "KAPALFERRY",
+        "MOBILBALAP"
+    }}
+};
+
 constexpr int kTotalRounds = 10;
 constexpr int kThemeTransitionMs = 3000;
 constexpr int kCompletionDisplayMs = 10000;
@@ -117,7 +193,6 @@ const QStringList kThemeOrder = {
     QStringLiteral("transportasi")
 };
 
-const QString kFallbackRack = QStringLiteral("AEIMNORSTU");
 const QStringList kFallbackWords = {
     QStringLiteral("MANIS"), QStringLiteral("SENAM"),
     QStringLiteral("MATERI"), QStringLiteral("SERAT"),
@@ -1857,9 +1932,12 @@ QVariantList TtsEngine::selectWords(const QString &theme) const
     const QString key = canonicalTheme(theme);
     QVariantList candidates;
     QSet<QString> knownAnswers;
-    const auto appendCandidate = [&candidates, &knownAnswers](
+    QSet<QString> themeAnswers;
+    const auto appendCandidate = [&candidates, &knownAnswers, &themeAnswers](
                                      const QString &answer,
-                                     const QString &clue) {
+                                     const QString &clue,
+                                     bool isThemeWord) {
+        if (isThemeWord) themeAnswers.insert(answer);
         if (knownAnswers.contains(answer)) return;
         knownAnswers.insert(answer);
         candidates.push_back(QVariantMap{
@@ -1871,57 +1949,217 @@ QVariantList TtsEngine::selectWords(const QString &theme) const
 
     for (const QVariant &entry : kThemeWords.value(key)) {
         const QVariantMap word = entry.toMap();
-        const QString answer = word.value("answer").toString();
-        if (canBuildAnswer(answer, kFallbackRack)) {
-            appendCandidate(answer, word.value("clue").toString());
-        }
+        appendCandidate(
+            word.value("answer").toString(),
+            word.value("clue").toString(),
+            true);
+    }
+    for (const QString &answer : kSourceThemeWordBanks.value(key)) {
+        appendCandidate(answer, {}, true);
     }
     for (const QString &answer : kFallbackWords) {
-        if (canBuildAnswer(answer, kFallbackRack)) {
-            appendCandidate(
-                answer,
-                QStringLiteral("Kata terkait tema %1 dengan %2 huruf.")
-                    .arg(theme_)
-                    .arg(answer.size()));
-        }
+        appendCandidate(
+            answer,
+            QStringLiteral("Kata terkait tema %1 dengan %2 huruf.")
+                .arg(theme_)
+                .arg(answer.size()),
+            false);
     }
 
     const int requestedCount = settings_.value("wordCount").toInt();
-    const auto chooseWords = [this, &candidates, requestedCount](
-                                 bool allowPreviouslyUsed) {
-        QVariantList selected;
-        QSet<QString> selectedAnswers;
+    const auto buildRack = [](const QStringList &answers) {
+        QHash<QChar, int> maximumCounts;
+        for (const QString &answer : answers) {
+            const QHash<QChar, int> counts = letterCounts(answer);
+            for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+                maximumCounts[it.key()] =
+                    qMax(maximumCounts.value(it.key()), it.value());
+            }
+        }
+        QVector<QChar> letters;
+        for (auto it = maximumCounts.cbegin();
+             it != maximumCounts.cend(); ++it) {
+            for (int count = 0; count < it.value(); ++count) {
+                letters.push_back(it.key());
+            }
+        }
+        std::sort(letters.begin(), letters.end());
+        QString rack;
+        rack.reserve(letters.size());
+        for (const QChar letter : letters) rack.append(letter);
+        return rack;
+    };
+
+    const auto chooseWords = [this, &candidates, &themeAnswers, &buildRack,
+                              requestedCount](bool allowPreviouslyUsed) {
+        QVariantList eligible;
         for (const QVariant &entry : candidates) {
             const QString answer =
                 entry.toMap().value("answer").toString();
-            if (selectedAnswers.contains(answer) ||
-                (!allowPreviouslyUsed && usedAnswers_.contains(answer))) {
-                continue;
+            if (allowPreviouslyUsed || !usedAnswers_.contains(answer)) {
+                eligible.push_back(entry);
             }
-            bool intersects = selected.isEmpty();
-            for (const QVariant &selectedEntry : selected) {
-                const QString selectedAnswer =
-                    selectedEntry.toMap().value("answer").toString();
-                for (const QChar letter : answer) {
-                    if (selectedAnswer.contains(letter)) {
-                        intersects = true;
-                        break;
-                    }
-                }
-                if (intersects) break;
-            }
-            if (!intersects) continue;
-            selected.push_back(entry);
-            selectedAnswers.insert(answer);
-            if (selected.size() == requestedCount) break;
         }
-        return selected;
+        if (eligible.size() < requestedCount) return QVariantList{};
+
+        QSet<QString> rackSet;
+        const auto addRack = [&eligible, &buildRack, &rackSet](
+                                 qsizetype first,
+                                 qsizetype second,
+                                 qsizetype third) {
+            QStringList answers{
+                eligible.at(first).toMap().value("answer").toString(),
+                eligible.at(second).toMap().value("answer").toString()
+            };
+            if (third >= 0) {
+                answers.push_back(
+                    eligible.at(third).toMap().value("answer").toString());
+            }
+            const QString rack = buildRack(answers);
+            if (rack.size() >= 4 && rack.size() <= 10) {
+                rackSet.insert(rack);
+            }
+        };
+        for (qsizetype first = 0; first < eligible.size(); ++first) {
+            for (qsizetype second = first + 1;
+                 second < eligible.size(); ++second) {
+                addRack(first, second, -1);
+                for (qsizetype third = second + 1;
+                     third < eligible.size(); ++third) {
+                    addRack(first, second, third);
+                }
+            }
+        }
+
+        struct RackCandidate
+        {
+            QString rack;
+            int themeWords = 0;
+            int compatibleWords = 0;
+        };
+        QVector<RackCandidate> rankedRacks;
+        for (const QString &rack : rackSet) {
+            int themeWordCount = 0;
+            int compatibleWordCount = 0;
+            for (const QVariant &entry : eligible) {
+                const QString answer =
+                    entry.toMap().value("answer").toString();
+                if (!canBuildAnswer(answer, rack)) continue;
+                ++compatibleWordCount;
+                if (themeAnswers.contains(answer)) ++themeWordCount;
+            }
+            if (compatibleWordCount >= requestedCount && themeWordCount > 0) {
+                rankedRacks.push_back({
+                    rack, themeWordCount, compatibleWordCount
+                });
+            }
+        }
+        std::sort(
+            rankedRacks.begin(),
+            rankedRacks.end(),
+            [](const RackCandidate &left, const RackCandidate &right) {
+                if (left.themeWords != right.themeWords) {
+                    return left.themeWords > right.themeWords;
+                }
+                if (left.compatibleWords != right.compatibleWords) {
+                    return left.compatibleWords > right.compatibleWords;
+                }
+                if (left.rack.size() != right.rack.size()) {
+                    return left.rack.size() < right.rack.size();
+                }
+                return left.rack < right.rack;
+            });
+
+        const qsizetype rackLimit = qMin<qsizetype>(100, rankedRacks.size());
+        int gridAttemptBudget = 640;
+        for (qsizetype rackIndex = 0;
+             rackIndex < rackLimit && gridAttemptBudget > 0;
+             ++rackIndex) {
+            const QString &rack = rankedRacks.at(rackIndex).rack;
+            QVariantList compatible;
+            for (const QVariant &entry : eligible) {
+                const QString answer =
+                    entry.toMap().value("answer").toString();
+                if (canBuildAnswer(answer, rack)) compatible.push_back(entry);
+            }
+
+            QVariantList selected;
+            QSet<QString> selectedAnswers;
+            int visited = 0;
+            std::function<bool()> search = [&] {
+                if (selected.size() == requestedCount) {
+                    const bool containsThemeWord = std::any_of(
+                        selected.cbegin(),
+                        selected.cend(),
+                        [&themeAnswers](const QVariant &entry) {
+                            return themeAnswers.contains(
+                                entry.toMap().value("answer").toString());
+                        });
+                    QStringList selectedAnswersList;
+                    selectedAnswersList.reserve(selected.size());
+                    for (const QVariant &entry : selected) {
+                        selectedAnswersList.push_back(
+                            entry.toMap().value("answer").toString());
+                    }
+                    if (!containsThemeWord ||
+                        buildRack(selectedAnswersList).size() < 4) {
+                        return false;
+                    }
+
+                    QVariantList gridOrder = selected;
+                    for (int orderAttempt = 0; orderAttempt < 16;
+                         ++orderAttempt) {
+                        if (gridAttemptBudget == 0) break;
+                        --gridAttemptBudget;
+                        QVariantList gridEntries = gridOrder;
+                        if (!buildCrossword(gridEntries).isEmpty()) {
+                            selected = gridOrder;
+                            return true;
+                        }
+                        for (qsizetype index = gridOrder.size() - 1;
+                             index > 0; --index) {
+                            const qsizetype swapIndex =
+                                QRandomGenerator::global()->bounded(
+                                    static_cast<quint32>(index + 1));
+                            gridOrder.swapItemsAt(index, swapIndex);
+                        }
+                    }
+                    return false;
+                }
+                if (++visited > 5000 || gridAttemptBudget == 0) return false;
+
+                for (const QVariant &entry : compatible) {
+                    const QString answer =
+                        entry.toMap().value("answer").toString();
+                    if (selectedAnswers.contains(answer)) continue;
+                    const bool intersects = selected.isEmpty() ||
+                        std::any_of(
+                            selected.cbegin(),
+                            selected.cend(),
+                            [&answer](const QVariant &selectedEntry) {
+                                return sharesLetter(
+                                    answer,
+                                    selectedEntry.toMap()
+                                        .value("answer").toString());
+                            });
+                    if (!intersects) continue;
+
+                    selected.push_back(entry);
+                    selectedAnswers.insert(answer);
+                    if (search()) return true;
+                    selected.removeLast();
+                    selectedAnswers.remove(answer);
+                    if (visited > 5000 || gridAttemptBudget == 0) break;
+                }
+                return false;
+            };
+            if (search()) return selected;
+        }
+        return QVariantList{};
     };
 
     QVariantList selected = chooseWords(false);
-    if (selected.size() < requestedCount) {
-        selected = chooseWords(true);
-    }
+    if (selected.isEmpty()) selected = chooseWords(true);
     return selected;
 }
 
