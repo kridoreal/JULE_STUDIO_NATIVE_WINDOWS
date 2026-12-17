@@ -206,6 +206,8 @@ if(BUILD_TESTING)
         src/server/local_compatibility_server.h
         src/settings_store.cpp
         src/settings_store.h
+        src/windows_sapi_tts.cpp
+        src/windows_sapi_tts.h
         tests/local_compatibility_server_test.cpp
     )
     target_include_directories(LocalCompatibilityServerTests PRIVATE src)
