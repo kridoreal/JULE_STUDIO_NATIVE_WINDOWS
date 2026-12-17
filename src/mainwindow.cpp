@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCloseEvent>
+#include <QDateTime>
 #include <QFrame>
 #include <QFont>
 #include <QFormLayout>
@@ -570,6 +571,9 @@ QWidget *MainWindow::createThrowablesPage()
     throwablesStatus_ = new QLabel(page);
     throwablesStatus_->setWordWrap(true);
     layout->addWidget(throwablesStatus_);
+    throwablesPlatformsStatus_ = new QLabel(page);
+    throwablesPlatformsStatus_->setWordWrap(true);
+    layout->addWidget(throwablesPlatformsStatus_);
 
     auto *editors = new QHBoxLayout();
     throwablesItems_ = new QListWidget(page);
@@ -1239,7 +1243,7 @@ void MainWindow::refreshThrowablesPage()
 {
     if (!throwablesStatus_ || !throwablesItems_ ||
         !throwablesEditor_ || !throwablesSettingsEditor_ ||
-        !throwablesPositionEditor_ || !throwablesPositions_ ||
+        !throwablesPlatformsStatus_ || !throwablesPositionEditor_ || !throwablesPositions_ ||
         !throwablesActivePlayers_ || !throwablesHistory_) {
         return;
     }
@@ -1269,6 +1273,23 @@ void MainWindow::refreshThrowablesPage()
         storageError.isEmpty()
             ? tr("%1 item katalog tersedia.").arg(throwablesEngine_.listItems().size())
             : storageError);
+    const QVariantMap platforms = throwablesEngine_.platformSnapshot();
+    const auto platformStatusText = [this](
+        const QString &name, const QVariantMap &status) {
+        const qint64 lastEventAt = status.value("lastEventAt").toLongLong();
+        const QString lastEvent = lastEventAt > 0
+            ? QDateTime::fromMSecsSinceEpoch(lastEventAt).toLocalTime().toString(Qt::ISODate)
+            : tr("belum ada event simulasi");
+        return QStringLiteral("%1: %2 · %3")
+            .arg(name)
+            .arg(status.value("connected").toBool()
+                     ? tr("terhubung")
+                     : tr("terputus"))
+            .arg(lastEvent);
+    };
+    throwablesPlatformsStatus_->setText(QStringLiteral("%1 | %2")
+        .arg(platformStatusText("TikTok", platforms.value("tiktok").toMap()),
+             platformStatusText("YouTube", platforms.value("youtube").toMap())));
     throwablesSettingsEditor_->setPlainText(QString::fromUtf8(
         QJsonDocument(QJsonObject::fromVariantMap(throwablesEngine_.settings()))
             .toJson(QJsonDocument::Indented)));

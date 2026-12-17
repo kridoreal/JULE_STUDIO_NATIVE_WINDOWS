@@ -112,6 +112,7 @@ private:
     QLabel *votingStatus_ = nullptr;
     QLabel *mediaShareStatus_ = nullptr;
     QLabel *throwablesStatus_ = nullptr;
+    QLabel *throwablesPlatformsStatus_ = nullptr;
     QLineEdit *votingOptions_ = nullptr;
     QLineEdit *mediaShareUrl_ = nullptr;
     QLineEdit *mediaShareUsername_ = nullptr;
