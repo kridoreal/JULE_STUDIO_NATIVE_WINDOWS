@@ -89,6 +89,7 @@ private:
     int secondsRemaining_ = 0;
     bool roundExpired_ = false;
     QVariantList answers_;
+    QString sharedLetters_;
     QVariantMap grid_;
     QVariantList leaderboard_;
     QHash<QString, int> leaderboardScores_;

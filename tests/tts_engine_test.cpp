@@ -29,6 +29,15 @@ void TtsEngineTest::startsAnswersAndPauses()
     QCOMPARE(engine.publicState().value("status").toString(),
              QString("round_playing"));
     QVERIFY(!engine.publicState().value("answers").toList().isEmpty());
+    const QString sharedLetters =
+        engine.publicState().value("sharedLetters").toString();
+    QVERIFY(!sharedLetters.isEmpty());
+    for (const QVariant &entry : engine.publicState().value("answers").toList()) {
+        const QString answer = entry.toMap().value("answer").toString();
+        for (const QChar letter : answer) {
+            QVERIFY(sharedLetters.count(letter) >= answer.count(letter));
+        }
+    }
     const QVariantMap grid = engine.overlayState().value("grid").toMap();
     QVERIFY(grid.value("rows").toInt() > 0);
     QVERIFY(!grid.value("cells").toList().isEmpty());
@@ -47,6 +56,7 @@ void TtsEngineTest::awardsCorrectAnswers()
 {
     jule::games::TtsEngine engine;
     QVERIFY(engine.start("makanan indonesia").success);
+    QVERIFY(!engine.processChatAnswer("viewer", "EATS").correct);
     const auto answer = engine.processChatAnswer("viewer", "SATE");
     QVERIFY(answer.correct);
     QCOMPARE(answer.username, QString("viewer"));
@@ -54,6 +64,7 @@ void TtsEngineTest::awardsCorrectAnswers()
     const QVariantMap overlay = engine.overlayState();
     QCOMPARE(overlay.value("mode").toString(), QString("tts"));
     QCOMPARE(overlay.value("type").toString(), QString("tts_success"));
+    QVERIFY(!overlay.value("sharedLetters").toString().isEmpty());
     const QVariantMap grid = overlay.value("grid").toMap();
     const QVariantList gridCells = grid.value("cells").toList();
     QVERIFY(std::any_of(
@@ -164,6 +175,16 @@ void TtsEngineTest::suppliesFiveWordsForEverySupportedTheme()
         const auto started = engine.start(theme);
         QVERIFY2(started.success, qPrintable(theme));
         QCOMPARE(engine.publicState().value("answers").toList().size(), 5);
+        const QString rack =
+            engine.publicState().value("sharedLetters").toString();
+        QVERIFY(!rack.isEmpty());
+        for (const QVariant &entry :
+             engine.publicState().value("answers").toList()) {
+            const QString answer = entry.toMap().value("answer").toString();
+            for (const QChar letter : answer) {
+                QVERIFY(rack.count(letter) >= answer.count(letter));
+            }
+        }
         QVERIFY(engine.overlayState().value("grid").toMap()
                     .value("rows").toInt() > 0);
         QVERIFY(engine.stop().success);

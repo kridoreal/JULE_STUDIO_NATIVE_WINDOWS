@@ -112,6 +112,63 @@ QString normalizeText(const QString &value)
     return result;
 }
 
+QHash<QChar, int> letterCounts(const QString &value)
+{
+    QHash<QChar, int> counts;
+    for (const QChar letter : value) {
+        if (letter.isLetterOrNumber()) ++counts[letter];
+    }
+    return counts;
+}
+
+QString buildSharedLetterRack(const QVariantList &answers)
+{
+    QHash<QChar, int> maximumCounts;
+    for (const QVariant &entry : answers) {
+        const QString answer = normalizeText(
+            entry.toMap().value("answer").toString());
+        const QHash<QChar, int> counts = letterCounts(answer);
+        for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+            maximumCounts[it.key()] =
+                qMax(maximumCounts.value(it.key()), it.value());
+        }
+    }
+
+    QVector<QChar> letters;
+    for (auto it = maximumCounts.cbegin(); it != maximumCounts.cend(); ++it) {
+        for (int count = 0; count < it.value(); ++count) {
+            letters.push_back(it.key());
+        }
+    }
+
+    QString rack;
+    rack.reserve(letters.size());
+    for (const QChar letter : letters) rack.append(letter);
+    const QString original = rack;
+    for (qsizetype index = letters.size() - 1; index > 0; --index) {
+        const qsizetype selected = QRandomGenerator::global()->bounded(
+            static_cast<quint32>(index + 1));
+        letters.swapItemsAt(index, selected);
+    }
+    rack.clear();
+    for (const QChar letter : letters) rack.append(letter);
+    if (rack.size() > 1 && rack == original) {
+        rack.append(rack.front());
+        rack.remove(0, 1);
+    }
+    return rack;
+}
+
+bool canBuildAnswer(const QString &answer, const QString &rack)
+{
+    const QHash<QChar, int> rackCounts = letterCounts(rack);
+    const QHash<QChar, int> answerCounts = letterCounts(answer);
+    for (auto it = answerCounts.cbegin(); it != answerCounts.cend(); ++it) {
+        if (it.value() > rackCounts.value(it.key())) return false;
+    }
+    return !answerCounts.isEmpty();
+}
+
 struct CrosswordCell
 {
     int row = 0;
@@ -425,6 +482,7 @@ TtsEngine::TtsEngine(QObject *parent)
         status_ = "idle";
         theme_.clear();
         answers_.clear();
+        sharedLetters_.clear();
         grid_.clear();
         leaderboard_.clear();
         leaderboardScores_.clear();
@@ -492,6 +550,7 @@ TtsOperation TtsEngine::startThemeSession()
     roundExpired_ = false;
     secondsRemaining_ = 0;
     answers_.clear();
+    sharedLetters_.clear();
     grid_.clear();
     leaderboard_.clear();
     leaderboardScores_.clear();
@@ -693,6 +752,7 @@ TtsOperation TtsEngine::stop()
     paused_ = false;
     status_ = "idle";
     answers_.clear();
+    sharedLetters_.clear();
     grid_.clear();
     lastWinner_.clear();
     emit stateChanged();
@@ -781,7 +841,10 @@ TtsAnswerResult TtsEngine::processChatAnswer(
         QVariantMap answer = entry.toMap();
         if (answer.value("solved").toBool()) continue;
         const QString expected = answer.value("answer").toString();
-        if (normalizedMessage != normalizeText(expected)) continue;
+        if (normalizedMessage != normalizeText(expected) ||
+            !canBuildAnswer(normalizedMessage, sharedLetters_)) {
+            continue;
+        }
 
         const int points = answer.value("points").toInt();
         const QString wordId = answer.value("wordId").toString();
@@ -856,6 +919,7 @@ QVariantMap TtsEngine::publicState() const
         {"round", round_},
         {"secondsRemaining", secondsRemaining_},
         {"answers", answers_},
+        {"sharedLetters", sharedLetters_},
         {"leaderboard", leaderboard_},
         {"lastWinner", lastWinner_}
     };
@@ -1034,7 +1098,7 @@ QVariantMap TtsEngine::overlayState() const
                                                    : QStringLiteral("HARD")},
         {"words", words},
         {"grid", publicGrid.isEmpty() ? QVariant() : QVariant(publicGrid)},
-        {"sharedLetters", QString()},
+        {"sharedLetters", sharedLetters_},
         {"solvedCount", solvedCount},
         {"totalWords", words.size()},
         {"leaderboard", leaderboard_},
@@ -1068,6 +1132,7 @@ bool TtsEngine::beginRound()
 {
     answers_.clear();
     grid_.clear();
+    sharedLetters_.clear();
     lastWinner_.clear();
     roundExpired_ = false;
     const QVariantList words = selectWords(theme_);
@@ -1077,6 +1142,19 @@ bool TtsEngine::beginRound()
         word.insert("wordId", QStringLiteral("r%1-w%2").arg(round_).arg(index + 1));
         word.insert("solved", false);
         answers_.push_back(word);
+    }
+    sharedLetters_ = buildSharedLetterRack(answers_);
+    if (sharedLetters_.isEmpty() ||
+        std::any_of(
+            answers_.cbegin(),
+            answers_.cend(),
+            [this](const QVariant &entry) {
+                return !canBuildAnswer(
+                    entry.toMap().value("answer").toString(), sharedLetters_);
+            })) {
+        timer_.stop();
+        status_ = "round_error";
+        return false;
     }
     grid_ = buildCrossword(answers_);
     if (grid_.isEmpty()) {
