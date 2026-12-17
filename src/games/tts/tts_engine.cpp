@@ -195,7 +195,7 @@ bool TtsEngine::suggestTheme(
 {
     const QString userKey = userId.trimmed().toLower();
     if (!active_ || status_ != "theme_collecting" || userKey.isEmpty() ||
-        username.trimmed().isEmpty()) {
+        username.trimmed().isEmpty() || platform.trimmed().isEmpty()) {
         return false;
     }
     if (suggestions_.contains(userKey)) {
@@ -332,6 +332,7 @@ TtsOperation TtsEngine::selectTheme(const QString &theme)
         themeOptions_.removeLast();
     }
     phaseTimer_.stop();
+    themeVotes_.clear();
     themeTally_ = themeTally();
     beginThemeTransition(selected, QStringList{selected}, themeTally_, "host");
     return {true, {}, "Tema TTS dipilih host."};

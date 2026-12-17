@@ -135,6 +135,8 @@ void TtsEngineTest::hostCanSelectSupportedTheme()
 {
     jule::games::TtsEngine engine;
     QVERIFY(engine.startThemeSession().success);
+    QVERIFY(engine.finishThemeCollection().success);
+    QVERIFY(engine.castThemeVote("viewer-1", "1"));
     QVERIFY(engine.selectTheme("transport").success);
     const QVariantMap overlay = engine.overlayState();
     QCOMPARE(overlay.value("type").toString(), QString("tts_theme_result"));
@@ -142,6 +144,10 @@ void TtsEngineTest::hostCanSelectSupportedTheme()
     QCOMPARE(overlay.value("themeSource").toString(), QString("host"));
     QCOMPARE(overlay.value("options").toStringList().first(),
              QString("transportasi"));
+    const QVariantMap tally = overlay.value("tally").toMap();
+    for (const QVariant &votes : tally) {
+        QCOMPARE(votes.toInt(), 0);
+    }
     QVERIFY(engine.stop().success);
 }
 
