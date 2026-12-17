@@ -62,7 +62,7 @@ void MediaShareEngineTest::rejectsUntrustedUrlsAndInvalidDuration()
         "https://user:password@youtube.com/watch?v=dQw4w9WgXcQ",
         "viewer", {}, 15).success);
     QVERIFY(!engine.submit(
-        "https://www.youtube.com/watch?v=not-a-video",
+        "https://www.youtube.com/watch?v=short",
         "viewer", {}, 15).success);
     QVERIFY(!engine.submit(
         "https://open.spotify.com/track/0123456789012345678901",

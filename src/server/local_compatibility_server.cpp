@@ -1030,20 +1030,23 @@ void LocalCompatibilityServer::dispatch(
         serveConfig(socket, {}, true, headOnly);
         return;
     }
-    if (path == "/api/mediashare/state") {
+    if (path == "/api/mediashare/stream") {
         if (!mediaShareEngine_) {
             reject(socket, 503, "mediashare_unavailable");
             return;
         }
-        if (path == "/api/mediashare/stream") {
-            if (headOnly) {
-                respondJson(socket, 405, {
-                    {"success", false},
-                    {"reason", "method_not_allowed"}
-                });
-                return;
-            }
-            openMediaShareEventStream(socket);
+        if (headOnly) {
+            respondJson(socket, 405, {
+                {"success", false}, {"reason", "method_not_allowed"}
+            });
+            return;
+        }
+        openMediaShareEventStream(socket);
+        return;
+    }
+    if (path == "/api/mediashare/state") {
+        if (!mediaShareEngine_) {
+            reject(socket, 503, "mediashare_unavailable");
             return;
         }
         respondJson(socket, 200, mediaShareEngine_->publicState(), headOnly);

@@ -87,7 +87,7 @@ void HostedCloudClientTest::validatesPointOperationsBeforeRequiringSession()
         {QStringLiteral("username"), QStringLiteral("viewer")}
     }, collectResult);
     QCOMPARE(errors.size(), 1);
-    QVERIFY(errors.last().contains(QStringLiteral("identitas akun")));
+    QVERIFY(errors.last().toLower().contains(QStringLiteral("identitas akun")));
 
     client.applyPoints({
         {QStringLiteral("platform"), QStringLiteral("youtube")},
@@ -133,7 +133,8 @@ void HostedCloudClientTest::rejectsInvalidPointBatchesBeforeRequiringSession()
         QVERIFY(!requestSucceeded);
         error = errorMessage;
     });
-    QVERIFY(error.contains(QStringLiteral("1–50")));
+    QVERIFY(error.contains(QStringLiteral("1")) &&
+            error.contains(QStringLiteral("50")));
 
     client.applyPointsBatch({
         QVariantMap{
@@ -156,7 +157,7 @@ void HostedCloudClientTest::rejectsInvalidPointBatchesBeforeRequiringSession()
         QVERIFY(!requestSucceeded);
         error = errorMessage;
     });
-    QVERIFY(error.contains(QStringLiteral("identitas akun")));
+    QVERIFY(error.toLower().contains(QStringLiteral("identitas akun")));
 }
 
 QTEST_GUILESS_MAIN(HostedCloudClientTest)

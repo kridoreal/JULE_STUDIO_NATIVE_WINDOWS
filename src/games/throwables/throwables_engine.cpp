@@ -534,6 +534,23 @@ QVariantMap ThrowablesEngine::resolveActivePlayer(
             {"candidates", candidates}
         };
     }
+    if (candidates.size() > 1 && platformHint.isEmpty() &&
+        settings_.value("allowSamePlatformWithoutPrefix").toBool()) {
+        const QString normalizedSender =
+            normalizedPlatform(senderPlatform);
+        if (!normalizedSender.isEmpty()) {
+            QVariantList samePlatform;
+            for (const QVariant &entry : candidates) {
+                const QVariantMap candidate = entry.toMap();
+                if (candidate.value("platform").toString() == normalizedSender) {
+                    samePlatform.push_back(candidate);
+                }
+            }
+            if (samePlatform.size() == 1) {
+                candidates = samePlatform;
+            }
+        }
+    }
     if (candidates.size() > 1) {
         return {
             {"status", "ambiguous"},
@@ -1366,6 +1383,19 @@ ThrowablesResult ThrowablesEngine::reservePaidThrow(
         }
     }
     const QString senderKey = sender.value("key").toString();
+    const int cooldownMs = selectedItem.value("cooldownMs").toInt();
+    const QString cooldownKey = sender.value("key").toString() +
+        QLatin1Char('|') + selectedItem.value("id").toString();
+    const qint64 cooldownUntil = itemCooldowns_.value(cooldownKey);
+    if (pendingPaidThrowCooldowns_.contains(cooldownKey)) {
+        return {false, 429, "cooldown_active", {}};
+    }
+    if (cooldownUntil > now) {
+        return {
+            false, 429, "cooldown_active",
+            {{"remainingMs", cooldownUntil - now}}
+        };
+    }
     const int userRateLimitMs = settings_.value("userRateLimitMs").toInt();
     const qint64 userCooldownUntil = userCooldowns_.value(senderKey);
     if (userCooldownUntil > now) {
@@ -1377,20 +1407,6 @@ ThrowablesResult ThrowablesEngine::reservePaidThrow(
     if (pendingPaidThrowUsers_.contains(senderKey)) {
         return {false, 429, "spam_rate_limited", {}};
     }
-    const int cooldownMs = selectedItem.value("cooldownMs").toInt();
-    const QString cooldownKey = sender.value("key").toString() +
-        QLatin1Char('|') + selectedItem.value("id").toString();
-    const qint64 cooldownUntil = itemCooldowns_.value(cooldownKey);
-    if (cooldownUntil > now) {
-        return {
-            false, 429, "cooldown_active",
-            {{"remainingMs", cooldownUntil - now}}
-        };
-    }
-    if (pendingPaidThrowCooldowns_.contains(cooldownKey)) {
-        return {false, 429, "cooldown_active", {}};
-    }
-
     const int capacity = settings_.value("maxQueueSize").toInt();
     if (queue_.size() + pendingPaidThrows_.size() >= capacity) {
         return {false, 409, "queue_full", {}};

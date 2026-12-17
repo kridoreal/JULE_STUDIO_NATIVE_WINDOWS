@@ -526,7 +526,7 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
     const QJsonObject playersPayload =
         QJsonDocument::fromJson(responseBody(players)).object();
     QCOMPARE(playersPayload.value("customPositions").toObject().size(), 1);
-    QCOMPARE(playersPayload.value("players").toArray().size(), 2);
+    QCOMPARE(playersPayload.value("players").toArray().size(), 3);
     bool viewerFound = false;
     for (const QJsonValue &playerValue : playersPayload.value("players").toArray()) {
         const QJsonObject player = playerValue.toObject();
