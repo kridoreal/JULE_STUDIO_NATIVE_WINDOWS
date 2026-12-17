@@ -584,7 +584,7 @@ void LocalCompatibilityServerTest::streamsSimulatedChatAndClearsRecentMessages()
             server.port(),
             "POST",
             "/api/chat/simulate",
-            R"({"type":"gift","giftPictureUrl":"javascript:alert(1)"})"));
+            R"json({"type":"gift","giftPictureUrl":"javascript:alert(1)"})json"));
     QVERIFY(unsafeImage.startsWith("HTTP/1.1 400 Bad Request"));
     const QByteArray invalidRepeat = sendRequest(
         server.port(),
