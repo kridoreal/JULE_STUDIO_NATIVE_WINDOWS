@@ -650,6 +650,25 @@ QWidget *MainWindow::createThrowablesPage()
             QJsonDocument(QJsonObject::fromVariantMap(position))
                 .toJson(QJsonDocument::Indented)));
     });
+    connect(throwablesActivePlayers_, &QListWidget::itemClicked, this,
+            [this](QListWidgetItem *item) {
+        const QVariantMap player = item->data(Qt::UserRole).toMap();
+        const QString key = player.value("key").toString();
+        const QVariantMap existingPosition =
+            throwablesEngine_.customPositions().value(key).toMap();
+        throwablesPositions_->setCurrentRow(-1);
+        throwablesPositions_->clearSelection();
+        const QJsonObject position = existingPosition.isEmpty()
+            ? QJsonObject{
+                {"platform", player.value("platform").toString()},
+                {"platformUserId", player.value("platformUserId").toString()},
+                {"label", player.value("displayName").toString()},
+                {"xPct", 20}, {"yPct", 30}
+            }
+            : QJsonObject::fromVariantMap(existingPosition);
+        throwablesPositionEditor_->setPlainText(QString::fromUtf8(
+            QJsonDocument(position).toJson(QJsonDocument::Indented)));
+    });
     connect(newPosition, &QPushButton::clicked, this, [this] {
         throwablesPositions_->setCurrentRow(-1);
         throwablesPositions_->clearSelection();
@@ -1287,7 +1306,8 @@ void MainWindow::refreshThrowablesPage()
             .arg(player.value("platform").toString().toUpper(),
                  player.value("username").toString(),
                  player.value("platformUserId").toString());
-        new QListWidgetItem(label, throwablesActivePlayers_);
+        auto *listItem = new QListWidgetItem(label, throwablesActivePlayers_);
+        listItem->setData(Qt::UserRole, player);
     }
     QStringList historyRows;
     const QVariantList history = throwablesEngine_.historyEntries(50);
