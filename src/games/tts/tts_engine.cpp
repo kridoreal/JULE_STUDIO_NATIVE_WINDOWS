@@ -176,6 +176,41 @@ const QHash<QString, QStringList> kSourceThemeWordBanks = {
     }}
 };
 
+const QHash<QString, QString> kSourceThemeClues = {
+    {"ANIME", "Animasi bergaya khas yang populer dari Jepang."},
+    {"MANGA", "Komik bergambar yang dibaca dari kanan ke kiri."},
+    {"NINJA", "Petarung rahasia dalam cerita Jepang."},
+    {"NASI", "Makanan pokok yang berasal dari beras."},
+    {"SATE", "Potongan daging yang ditusuk lalu dibakar."},
+    {"SOTO", "Hidangan berkuah khas Indonesia."},
+    {"TEMPE", "Makanan fermentasi berbahan kedelai."},
+    {"RAWON", "Masakan berkuah hitam khas Jawa Timur."},
+    {"RENDANG", "Masakan daging berbumbu yang dimasak lama."},
+    {"BADAK", "Mamalia besar bercula yang terancam punah."},
+    {"PANDA", "Beruang hitam-putih pemakan bambu."},
+    {"TAPIR", "Mamalia bercorak hitam-putih dengan moncong panjang."},
+    {"KOMODO", "Kadal terbesar yang hidup di Indonesia."},
+    {"ORBIT", "Jalur benda langit mengelilingi benda lain."},
+    {"MARS", "Planet merah yang bertetangga dengan Bumi."},
+    {"BUMI", "Planet tempat manusia tinggal."},
+    {"KOMET", "Benda langit berekor yang mengelilingi Matahari."},
+    {"ROBOT", "Mesin yang dapat menjalankan tugas secara otomatis."},
+    {"DRONE", "Kendaraan udara tanpa awak."},
+    {"CHIP", "Komponen kecil yang memproses informasi elektronik."},
+    {"DATA", "Kumpulan fakta atau informasi."},
+    {"SERVER", "Komputer yang menyediakan layanan untuk perangkat lain."},
+    {"WAYANG", "Seni pertunjukan boneka tradisional Indonesia."},
+    {"GARUDA", "Burung mitologis yang menjadi lambang negara Indonesia."},
+    {"NAGA", "Makhluk mitologi berbentuk reptil yang sering menyemburkan api."},
+    {"HANTU", "Sosok gaib dalam cerita rakyat."},
+    {"POCONG", "Hantu dalam cerita rakyat yang dibungkus kain kafan."},
+    {"QUEST", "Misi yang harus diselesaikan dalam permainan."},
+    {"LEVEL", "Tahap atau tingkat dalam sebuah permainan."},
+    {"SKILL", "Kemampuan khusus yang dimiliki karakter."},
+    {"MOBIL", "Kendaraan roda empat untuk mengangkut penumpang."},
+    {"KAPAL", "Kendaraan yang berlayar di air."}
+};
+
 constexpr int kTotalRounds = 10;
 constexpr int kThemeTransitionMs = 3000;
 constexpr int kCompletionDisplayMs = 10000;
@@ -1955,7 +1990,10 @@ QVariantList TtsEngine::selectWords(const QString &theme) const
             true);
     }
     for (const QString &answer : kSourceThemeWordBanks.value(key)) {
-        appendCandidate(answer, {}, true);
+        appendCandidate(
+            answer,
+            kSourceThemeClues.value(answer),
+            true);
     }
     for (const QString &answer : kFallbackWords) {
         appendCandidate(
