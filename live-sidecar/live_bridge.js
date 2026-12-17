@@ -91,12 +91,13 @@ async function startYouTube(input) {
   const apiKeyMatch = html.match(/["']INNERTUBE_API_KEY["']:\s*["']([^"']+)/);
   const versionMatch = html.match(/["']clientVersion["']:\s*["']([^"']+)/);
   const continuationMatch =
+    html.match(/["']continuation["']:\s*["']([^"']+)["']/) ||
     html.match(/"continuation":"([^"]+)"/) ||
     html.match(/continuation=([A-Za-z0-9_-]+)/);
   if (!apiKeyMatch || !continuationMatch) throw new Error("YouTube live chat continuation was not found");
   let apiKey = apiKeyMatch[1];
   let clientVersion = versionMatch?.[1] || "2.20260911.01.00";
-  let continuation = continuationMatch[1];
+  let continuation = continuationMatch[1].replace(/\\u0026/g, "&").replace(/\\x26/g, "&");
   send("live-status", { platform: "youtube", connected: true, videoId });
 
   async function poll() {

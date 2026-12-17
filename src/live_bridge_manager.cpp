@@ -34,6 +34,14 @@ bool LiveBridgeManager::start(const QString &platform, const QString &target)
     process_ = new QProcess(this);
     connect(process_, &QProcess::readyReadStandardOutput, this,
             &LiveBridgeManager::processOutput);
+    connect(process_, &QProcess::readyReadStandardError, this,
+            [this] {
+        const QString error =
+            QString::fromUtf8(process_->readAllStandardError()).trimmed();
+        if (!error.isEmpty()) {
+            emit errorOccurred(QString(), error);
+        }
+    });
     connect(process_, &QProcess::errorOccurred, this,
             [this](QProcess::ProcessError) {
         emit errorOccurred(QString(), "Live bridge Node.js tidak dapat dijalankan.");

@@ -143,9 +143,52 @@ LocalCompatibilityServer::LocalCompatibilityServer(
     heartbeatTimer_.setInterval(15000);
     connect(&liveBridgeManager_, &LiveBridgeManager::eventReceived,
             this, [this](const QString &type, const QVariantMap &payload) {
-        publishChatEvent(
-            type.toUtf8(),
-            payload);
+        if (type == "chat" || type == "gift") {
+            const QString platform =
+                payload.value("platform").toString().trimmed().toLower();
+            const QString authorName =
+                payload.value("authorName").toString().trimmed();
+            const QString platformUserId =
+                payload.value("platformUserId").toString().trimmed();
+            const QString message =
+                payload.value("message").toString();
+            const QVariantMap item = {
+                {"id", payload.value("eventId").isValid()
+                     ? payload.value("eventId")
+                     : QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                {"platform", platform},
+                {"type", type},
+                {"author", QVariantMap{
+                    {"name", authorName},
+                    {"username", authorName},
+                    {"platformUserId",
+                     platformUserId.isEmpty() ? authorName : platformUserId},
+                    {"isOwner", false},
+                    {"isAdmin", false},
+                    {"isModerator", false}
+                }},
+                {"message", message},
+                {"giftName", payload.value("giftName")},
+                {"repeatCount", payload.value("repeatCount", 1)},
+                {"coinValue", payload.value("coinValue")},
+                {"timestamp", QDateTime::currentMSecsSinceEpoch()}
+            };
+            chatMessages_.push_back(item);
+            if (chatMessages_.size() > kMaximumChatMessages) {
+                chatMessages_.remove(0);
+            }
+            publishChatEvent("message", item);
+            if (throwablesEngine_) {
+                throwablesEngine_->observePlayer(
+                    platform,
+                    platformUserId.isEmpty() ? authorName : platformUserId,
+                    authorName,
+                    authorName,
+                    type);
+            }
+            return;
+        }
+        publishChatEvent(type.toUtf8(), payload);
     });
 }
 
@@ -997,6 +1040,10 @@ void LocalCompatibilityServer::dispatch(
     }
 
     const bool headOnly = request.method == "HEAD";
+    if (path == "/api/tts/state") {
+        respondJson(socket, 200, ttsEngine_.publicState(), headOnly);
+        return;
+    }
     if (path == "/api/live/state") {
         serveLiveState(socket, headOnly);
         return;
