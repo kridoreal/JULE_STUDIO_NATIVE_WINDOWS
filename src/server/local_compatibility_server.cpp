@@ -220,11 +220,15 @@ void LocalCompatibilityServer::setSiapaEngine(games::SiapaEngine *siapaEngine)
     if (siapaEngine_) {
         disconnect(siapaEngine_, &games::SiapaEngine::stateChanged,
                    this, &LocalCompatibilityServer::publishOverlayState);
+        disconnect(siapaEngine_, &games::SiapaEngine::pointReward,
+                   this, &LocalCompatibilityServer::applySiapaPointReward);
     }
     siapaEngine_ = siapaEngine;
     if (siapaEngine_) {
         connect(siapaEngine_, &games::SiapaEngine::stateChanged,
                 this, &LocalCompatibilityServer::publishOverlayState);
+        connect(siapaEngine_, &games::SiapaEngine::pointReward,
+                this, &LocalCompatibilityServer::applySiapaPointReward);
     }
 }
 
@@ -344,6 +348,51 @@ void LocalCompatibilityServer::applyLabirinPointReward(const QVariantMap &reward
             qWarning().noquote()
                 << QStringLiteral("Labirin points reward %1 failed: %2")
                        .arg(idempotencyKey,
+                            errorMessage.isEmpty() ? reason : errorMessage);
+        });
+}
+
+void LocalCompatibilityServer::applySiapaPointReward(const QVariantMap &reward)
+{
+    const QVariantMap identity = reward.value("identity").toMap();
+    const QString eventId = reward.value("eventId").toString().trimmed();
+    bool pointsOk = false;
+    const qlonglong points = reward.value("points").toLongLong(&pointsOk);
+    if (!pointsOk || points <= 0 || points > 1000000000 ||
+        identity.value("platform").toString().isEmpty() ||
+        identity.value("platformUserId").toString().isEmpty() ||
+        identity.value("username").toString().isEmpty() ||
+        eventId.isEmpty() || eventId.size() > 200) {
+        qWarning().noquote() << "Siapa points reward rejected: invalid reward payload.";
+        return;
+    }
+    if (!hostedCloudClient_) {
+        qWarning().noquote()
+            << "Siapa points reward not sent: JULE Cloud client unavailable.";
+        return;
+    }
+
+    QVariantMap transaction = identity;
+    transaction.insert("amount", points);
+    transaction.insert("source", "siapa");
+    transaction.insert("description", reward.value("reason").toString());
+    transaction.insert("eventId", eventId);
+    transaction.insert(
+        "idempotencyKey", reward.value("idempotencyKey", eventId));
+    hostedCloudClient_->applyPoints(
+        transaction,
+        [eventId](bool requestSucceeded,
+                  QVariantMap result,
+                  QString errorMessage) {
+            if (requestSucceeded &&
+                (result.value("success").toBool() ||
+                 result.value("duplicate").toBool())) {
+                return;
+            }
+            const QString reason = result.value("reason").toString();
+            qWarning().noquote()
+                << QStringLiteral("Siapa points reward %1 failed: %2")
+                       .arg(eventId,
                             errorMessage.isEmpty() ? reason : errorMessage);
         });
 }
@@ -1454,13 +1503,41 @@ void LocalCompatibilityServer::serveSiapaAction(
         return;
     }
     if (action == "join") {
-        if (input.size() != 2 || !input.value("username").isString() ||
+        const QStringList allowedKeys = {
+            "action", "username", "platform", "platformUserId"
+        };
+        for (const QString &key : input.keys()) {
+            if (!allowedKeys.contains(key)) {
+                reject(socket, 400, "unsupported_siapa_field");
+                return;
+            }
+        }
+        if (!input.value("username").isString() ||
             input.value("username").toString().trimmed().isEmpty()) {
             reject(socket, 400, "username_required");
             return;
         }
+        if ((!input.value("platform").isUndefined() &&
+             !input.value("platform").isString()) ||
+            (!input.value("platformUserId").isUndefined() &&
+             (!input.value("platformUserId").isString() ||
+              input.value("platformUserId").toString().trimmed().isEmpty() ||
+              input.value("platformUserId").toString().size() > 128))) {
+            reject(socket, 400, "invalid_player_identity");
+            return;
+        }
+        const QString platform = input.value("platform")
+            .toString(QStringLiteral("youtube")).trimmed().toLower();
+        if (platform != "youtube" && platform != "tiktok" &&
+            platform != "simulasi") {
+            reject(socket, 400, "unsupported_points_platform");
+            return;
+        }
         const games::SiapaResult result =
-            siapaEngine_->join(input.value("username").toString());
+            siapaEngine_->join(
+                input.value("username").toString(),
+                platform,
+                input.value("platformUserId").toString());
         respondJson(socket, 200, {
             {"success", result.success},
             {"message", result.message}
@@ -2097,7 +2174,10 @@ void LocalCompatibilityServer::serveChatSimulation(
         gameProcessed = true;
         const QString command = message.trimmed().toLower();
         if (command == "!join" || command == "!gabung" || command == "!masuk") {
-            const games::SiapaResult joined = siapaEngine_->join(authorName);
+            const games::SiapaResult joined = siapaEngine_->join(
+                authorName,
+                platform,
+                effectivePlatformUserId);
             siapaAction = QVariantMap{
                 {"accepted", joined.success},
                 {"message", joined.message}

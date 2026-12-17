@@ -27,7 +27,10 @@ public:
 
     void setHistoryStore(SiapaHistoryStore *historyStore);
     SiapaResult startLobby(const QString &initiator, int lobbySeconds = 60);
-    SiapaResult join(const QString &username);
+    SiapaResult join(
+        const QString &username,
+        const QString &platform = {},
+        const QString &platformUserId = {});
     bool handlePlayerInput(const QString &username, const QString &action);
     SiapaResult stop(const QString &stoppedBy = QStringLiteral("Streamer"));
     SiapaResult reset();
@@ -45,6 +48,7 @@ public:
 signals:
     void stateChanged();
     void historyError(const QString &message);
+    void pointReward(const QVariantMap &reward);
 
 private slots:
     void tick();
@@ -55,7 +59,10 @@ private:
         QString key;
         QString username;
         QString action;
+        QString platform;
+        QString platformUserId;
         int points = 5;
+        int cloudPointsAwarded = 0;
         int rank = 0;
         int survivedRounds = 0;
         bool alive = true;
@@ -75,6 +82,7 @@ private:
     void startCooldown();
     void finishGame();
     void persistResult(bool completed);
+    void emitPointReward(Player &player, const QString &stage);
     void clearGame();
     void publish();
     QVector<Round> makeSchedule(int totalPlayers) const;

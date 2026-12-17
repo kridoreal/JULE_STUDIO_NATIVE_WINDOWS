@@ -98,7 +98,10 @@ SiapaResult SiapaEngine::startLobby(const QString &initiator, int lobbySeconds)
     };
 }
 
-SiapaResult SiapaEngine::join(const QString &username)
+SiapaResult SiapaEngine::join(
+    const QString &username,
+    const QString &platform,
+    const QString &platformUserId)
 {
     if (!isLobby()) {
         return {false, QStringLiteral("Pendaftaran SIAPA sudah ditutup.")};
@@ -117,7 +120,19 @@ SiapaResult SiapaEngine::join(const QString &username)
     }
 
     playerIndices_.insert(key, players_.size());
-    players_.push_back({key, name});
+    Player player;
+    player.key = key;
+    player.username = name;
+    player.platform = platform.trimmed().toLower();
+    if (player.platform != "tiktok" && player.platform != "youtube" &&
+        player.platform != "simulasi") {
+        player.platform = "youtube";
+    }
+    player.platformUserId = platformUserId.trimmed().isEmpty()
+        ? name
+        : platformUserId.trimmed();
+    players_.push_back(player);
+    emitPointReward(players_.last(), QStringLiteral("join"));
     recentJoined_.push_back(name);
     if (recentJoined_.size() > 15) {
         recentJoined_.removeFirst();
@@ -187,6 +202,9 @@ SiapaResult SiapaEngine::stop(const QString &stoppedBy)
         : stoppedBy.trimmed();
     if (status_ != "lobby" && !players_.isEmpty()) {
         persistResult(false);
+        for (Player &player : players_) {
+            emitPointReward(player, QStringLiteral("stop"));
+        }
     }
     clearGame();
     publish();
@@ -555,6 +573,9 @@ void SiapaEngine::finishGame()
         }
     }
 
+    for (Player &player : players_) {
+        emitPointReward(player, QStringLiteral("result"));
+    }
     persistResult(true);
     status_ = QStringLiteral("winner");
     phaseCountdown_ = kWinnerSeconds;
@@ -567,6 +588,42 @@ void SiapaEngine::persistResult(bool completed)
 {
     if (!historyStore_ || sessionId_.isEmpty() || players_.isEmpty()) {
         return;
+    }
+
+    void SiapaEngine::emitPointReward(Player &player, const QString &stage)
+    {
+        const int points = player.points - player.cloudPointsAwarded;
+        if (points <= 0) {
+            return;
+        }
+
+        player.cloudPointsAwarded = player.points;
+        QString description;
+        if (stage == QStringLiteral("join")) {
+            description = QStringLiteral("Partisipasi SIAPA (pendaftaran)");
+        } else if (player.rank == 1) {
+            description = QStringLiteral("Juara 1 SIAPA (+%1 poin)").arg(points);
+        } else if (player.rank == 2) {
+            description = QStringLiteral("Runner Up SIAPA (+%1 poin)").arg(points);
+        } else if (player.rank == 3) {
+            description = QStringLiteral("Top 3 SIAPA (+%1 poin)").arg(points);
+        } else {
+            description = QStringLiteral("Partisipasi SIAPA (+%1 poin)").arg(points);
+        }
+        const QString eventId = QStringLiteral("siapa_%1_%2_%3")
+            .arg(stage, sessionId_, player.username);
+        emit pointReward({
+            {"identity", QVariantMap{
+                {"platform", player.platform},
+                {"platformUserId", player.platformUserId},
+                {"username", player.username},
+                {"displayName", player.username}
+            }},
+            {"points", points},
+            {"reason", description},
+            {"eventId", eventId},
+            {"idempotencyKey", eventId}
+        });
     }
 
     QVariantList resultPlayers;
