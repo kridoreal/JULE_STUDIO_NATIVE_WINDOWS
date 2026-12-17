@@ -1,15 +1,46 @@
 #include "singer_engine.h"
 
 #include <QDateTime>
+#include <QDebug>
+#include <QStringList>
 #include <QUuid>
 
 namespace jule::games {
+namespace {
+
+constexpr int kMaximumRecentEventIds = 1000;
+constexpr int kMaximumRecentComments = 2000;
+constexpr int kMaximumCommentLength = 60;
+constexpr int kMaximumQueuedChatItems = 3;
+constexpr int kMaximumGiftCount = 100000;
+constexpr int kLikeBatchThreshold = 50;
+constexpr int kLikeBatchMinimum = 15;
+constexpr qint64 kCommentDedupeWindowMs = 12000;
+constexpr qint64 kLikeCooldownMs = 12000;
+
+const QStringList kBlockedWords = {
+    "anjing", "babi", "kontol", "memek", "bangsat", "goblok", "tolol",
+    "kampret", "slot", "judol", "gacor", "zeus", "pragmatic", "open bo",
+    "vcs"
+};
+
+QString cleanAuthorName(const QVariantMap &payload)
+{
+    QString author = payload.value("authorName").toString().trimmed();
+    if (author.isEmpty()) author = "Viewer";
+    return author.left(80);
+}
+
+} // namespace
 
 SingerEngine::SingerEngine(QObject *parent)
     : QObject(parent)
 {
     timer_.setSingleShot(true);
     connect(&timer_, &QTimer::timeout, this, &SingerEngine::advance);
+    likeBatchTimer_.setSingleShot(true);
+    connect(&likeBatchTimer_, &QTimer::timeout,
+            this, &SingerEngine::flushPendingLikes);
 }
 
 SingerOperation SingerEngine::enqueue(
@@ -67,6 +98,8 @@ SingerOperation SingerEngine::enqueue(
 SingerOperation SingerEngine::clear()
 {
     timer_.stop();
+    likeBatchTimer_.stop();
+    pendingLikes_ = 0;
     queue_.clear();
     current_.clear();
     emit stateChanged();
@@ -107,6 +140,170 @@ void SingerEngine::completeCurrent()
     current_.clear();
     emit stateChanged();
     if (!paused_ && !queue_.isEmpty()) timer_.start(400);
+}
+
+void SingerEngine::handleLiveEvent(
+    const QString &type,
+    const QVariantMap &payload)
+{
+    if (!enabled_ || payload.value("isHistorical").toBool() ||
+        type == "join") {
+        return;
+    }
+
+    const QString platform = payload.value("platform").toString().trimmed().toLower();
+    if (platform != "tiktok" && platform != "youtube") return;
+    const QString eventId = payload.value("eventId").toString().trimmed();
+    if (!eventId.isEmpty() && !rememberEvent(platform, type, eventId)) return;
+
+    const QString author = cleanAuthorName(payload);
+    const QString userId =
+        payload.value("platformUserId").toString().trimmed().isEmpty()
+        ? author
+        : payload.value("platformUserId").toString().trimmed();
+
+    if (type == "chat") {
+        const QString comment = payload.value("message").toString().trimmed();
+        if (comment.isEmpty()) return;
+        const QString foldedComment = comment.toCaseFolded();
+        for (const QString &word : kBlockedWords) {
+            if (foldedComment.contains(word)) return;
+        }
+
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        auto recent = recentComments_.find(userId);
+        if (recent != recentComments_.end() &&
+            recent->first == foldedComment &&
+            now - recent->second < kCommentDedupeWindowMs) {
+            return;
+        }
+        recentComments_.insert(userId, {foldedComment, now});
+        if (recentComments_.size() > kMaximumRecentComments) {
+            for (auto it = recentComments_.begin();
+                 it != recentComments_.end();) {
+                if (now - it->second >= kCommentDedupeWindowMs) {
+                    it = recentComments_.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            if (recentComments_.size() > kMaximumRecentComments) {
+                recentComments_.erase(recentComments_.begin());
+            }
+        }
+
+        QString cleanComment = comment.left(kMaximumCommentLength);
+        if (comment.size() > kMaximumCommentLength) cleanComment += "...";
+        int queuedChatCount = 0;
+        qsizetype oldestChatIndex = -1;
+        for (qsizetype index = 0; index < queue_.size(); ++index) {
+            if (queue_.at(index).toMap().value("type").toString() != "chat") {
+                continue;
+            }
+            if (oldestChatIndex < 0) oldestChatIndex = index;
+            ++queuedChatCount;
+        }
+        if (queuedChatCount >= kMaximumQueuedChatItems &&
+            oldestChatIndex >= 0) {
+            queue_.removeAt(oldestChatIndex);
+            qWarning().noquote()
+                << "Singer chat queue full; replacing the oldest pending chat.";
+        }
+        enqueue("chat", author,
+                QString("%1 berkomentar: %2").arg(author, cleanComment), 3);
+        return;
+    }
+
+    if (type == "gift") {
+        const QString giftName =
+            payload.value("giftName").toString().trimmed().isEmpty()
+            ? QStringLiteral("Gift")
+            : payload.value("giftName").toString().trimmed().left(80);
+        bool repeatCountOk = false;
+        const int requestedRepeatCount =
+            payload.value("repeatCount").toInt(&repeatCountOk);
+        const int repeatCount = qBound(
+            1, repeatCountOk ? requestedRepeatCount : 1, kMaximumGiftCount);
+        bool coinsOk = false;
+        const double coins = payload.value("coinValue").toDouble(&coinsOk);
+        const int priority = coinsOk && coins >= 100.0 ? 1 : 2;
+        enqueue("gift", author,
+                QString("Terima kasih, %1, atas %2 %3!")
+                    .arg(author)
+                    .arg(repeatCount)
+                    .arg(giftName),
+                priority);
+        return;
+    }
+
+    if (type == "follow" && platform == "tiktok") {
+        enqueue("follow", author,
+                QString("Terima kasih kepada %1 yang sudah mengikuti!").arg(author),
+                3);
+        return;
+    }
+
+    if (type == "share") {
+        enqueue("share", author,
+                QString("Terima kasih, %1, sudah membagikan LIVE ini!").arg(author),
+                2);
+        return;
+    }
+
+    if (type == "member" && platform == "youtube") {
+        QString tier = payload.value("tier").toString().trimmed();
+        if (tier.isEmpty()) tier = "Membership";
+        enqueue("subscriber", author,
+                QString("Selamat datang, %1, sebagai subscriber baru YouTube (%2)!")
+                    .arg(author, tier.left(80)),
+                3);
+        return;
+    }
+
+    if (type == "like") {
+        bool countOk = false;
+        const int requestedCount = payload.value("count").toInt(&countOk);
+        const int count = qBound(
+            1, countOk ? requestedCount : 1, 1000000);
+        pendingLikes_ = qMin(pendingLikes_ + count, 1000000);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const qint64 cooldownRemaining = lastLikeSpokenAt_ == 0
+            ? kLikeCooldownMs
+            : qMax<qint64>(0, kLikeCooldownMs - (now - lastLikeSpokenAt_));
+        if (pendingLikes_ >= kLikeBatchThreshold &&
+            (lastLikeSpokenAt_ == 0 || cooldownRemaining == 0)) {
+            flushPendingLikes();
+        } else if (!likeBatchTimer_.isActive()) {
+            likeBatchTimer_.start(static_cast<int>(
+                cooldownRemaining > 0 ? cooldownRemaining : kLikeCooldownMs));
+        }
+    }
+}
+
+bool SingerEngine::rememberEvent(
+    const QString &platform,
+    const QString &type,
+    const QString &eventId)
+{
+    const QString key = platform + ":" + type + ":" + eventId;
+    if (recentEventIds_.contains(key)) return false;
+    recentEventIds_.insert(key);
+    recentEventOrder_.enqueue(key);
+    while (recentEventOrder_.size() > kMaximumRecentEventIds) {
+        recentEventIds_.remove(recentEventOrder_.dequeue());
+    }
+    return true;
+}
+
+void SingerEngine::flushPendingLikes()
+{
+    likeBatchTimer_.stop();
+    if (pendingLikes_ < kLikeBatchMinimum) return;
+    const int count = pendingLikes_;
+    pendingLikes_ = 0;
+    lastLikeSpokenAt_ = QDateTime::currentMSecsSinceEpoch();
+    enqueue("like", "Penonton",
+            QString("Terima kasih atas %1 like dukungannya!").arg(count), 4);
 }
 
 QVariantMap SingerEngine::publicState() const

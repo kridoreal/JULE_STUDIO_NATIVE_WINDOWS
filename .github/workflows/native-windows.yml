@@ -58,6 +58,7 @@ jobs:
         run: |
           node --check live-sidecar/live_bridge.js
           node --check speech-sidecar/deepgram_relay.js
+          node --test live-sidecar/event_normalizer.test.js
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DBUILD_TESTING=ON

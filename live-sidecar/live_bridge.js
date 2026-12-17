@@ -1,5 +1,7 @@
 const EventEmitter = require("events");
 const axios = require("axios");
+const { normalizeTikTokEvent, normalizeYouTubeItem } =
+  require("./event_normalizer");
 
 let tiktokConnection = null;
 let youtubeTimer = null;
@@ -30,24 +32,12 @@ async function startTikTok(username) {
   if (!Connection) throw new Error("TikTok live connector export was not found");
   tiktokConnection = new Connection(clean, { processInitialData: false, enableExtendedGiftInfo: true });
   tiktokConnection.on("connected", (state) => send("live-status", { platform: "tiktok", connected: true, roomId: state?.roomId }));
-  tiktokConnection.on("chat", (data) => send("chat", {
-    platform: "tiktok",
-    eventId: data?.common?.msgId || data?.commentId || null,
-    platformUserId: data?.uniqueId || data?.userId || data?.user?.uniqueId || data?.user?.userId || clean,
-    authorName: data?.nickname || data?.uniqueId || "Viewer",
-    message: data?.comment || data?.content || ""
-  }));
-  tiktokConnection.on("gift", (data) => send("gift", {
-    platform: "tiktok",
-    eventId: data?.common?.msgId || null,
-    platformUserId: data?.uniqueId || data?.userId || "",
-    authorName: data?.nickname || data?.uniqueId || "Viewer",
-    giftName: data?.giftName || data?.gift?.name || "Gift",
-    repeatCount: data?.repeatCount || 1,
-    coinValue: data?.repeatCount && data?.diamondCount
-      ? data.repeatCount * data.diamondCount
-      : data?.diamondCount || 0
-  }));
+  for (const eventType of ["chat", "gift", "follow", "share", "like"]) {
+    tiktokConnection.on(eventType, (data) => {
+      const payload = normalizeTikTokEvent(eventType, data);
+      if (payload) send(eventType, payload);
+    });
+  }
   tiktokConnection.on("roomUser", (data) => send("viewer-count", { platform: "tiktok", count: data?.viewerCount || 0 }));
   tiktokConnection.on("disconnected", () => send("live-status", { platform: "tiktok", connected: false }));
   tiktokConnection.on("error", (error) => send("live-error", { platform: "tiktok", message: error?.message || String(error) }));
@@ -114,30 +104,8 @@ async function startYouTube(input) {
       const actions = response.data?.continuationContents?.liveChatContinuation?.actions || [];
       for (const action of actions) {
         const item = action?.addChatItemAction?.item;
-        const text = item?.liveChatTextMessageRenderer;
-        if (text) {
-          const author = text.authorName?.simpleText || text.authorName?.runs?.[0]?.text || "Viewer";
-          const message = (text.message?.simpleText ||
-            text.message?.runs?.map((run) => run.text).join("") || "").trim();
-          send("chat", {
-            platform: "youtube",
-            eventId: text.id || null,
-            platformUserId: text.authorExternalChannelId || author,
-            authorName: author,
-            message
-          });
-        }
-        const paid = item?.liveChatPaidMessageRenderer;
-        if (paid) {
-          send("gift", {
-            platform: "youtube",
-            eventId: paid.id || null,
-            platformUserId: paid.authorExternalChannelId || paid.authorName?.simpleText || "",
-            authorName: paid.authorName?.simpleText || "Viewer",
-            giftName: "Super Chat",
-            purchaseAmount: paid.purchaseAmountText?.simpleText || "",
-            coinValue: paid.purchaseAmountText?.simpleText || ""
-          });
+        for (const event of normalizeYouTubeItem(item)) {
+          send(event.type, event.payload);
         }
       }
       const continuations =

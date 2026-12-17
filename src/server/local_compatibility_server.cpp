@@ -187,8 +187,10 @@ LocalCompatibilityServer::LocalCompatibilityServer(
                     authorName,
                     type);
             }
+            singerEngine_.handleLiveEvent(type, payload);
             return;
         }
+        singerEngine_.handleLiveEvent(type, payload);
         publishChatEvent(type.toUtf8(), payload);
     });
     connect(&speechTranscriptionManager_, &SpeechTranscriptionManager::captionReceived,

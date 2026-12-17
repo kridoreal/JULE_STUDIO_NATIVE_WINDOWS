@@ -1,6 +1,10 @@
 #pragma once
 
 #include <QObject>
+#include <QHash>
+#include <QPair>
+#include <QQueue>
+#include <QSet>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -32,6 +36,7 @@ public:
     SingerOperation resume();
     QVariantMap publicState() const;
     void completeCurrent();
+    void handleLiveEvent(const QString &type, const QVariantMap &payload);
 
 signals:
     void stateChanged();
@@ -39,11 +44,20 @@ signals:
 
 private slots:
     void advance();
+    void flushPendingLikes();
 
 private:
+    bool rememberEvent(const QString &platform, const QString &type, const QString &eventId);
+
     QVariantList queue_;
     QVariantMap current_;
     QTimer timer_;
+    QTimer likeBatchTimer_;
+    QSet<QString> recentEventIds_;
+    QQueue<QString> recentEventOrder_;
+    QHash<QString, QPair<QString, qint64>> recentComments_;
+    int pendingLikes_ = 0;
+    qint64 lastLikeSpokenAt_ = 0;
     bool enabled_ = true;
     bool paused_ = false;
 };
