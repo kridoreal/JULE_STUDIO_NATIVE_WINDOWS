@@ -3,6 +3,7 @@
 #include "credential_store.h"
 #include "games/labirin/labirin_game_engine.h"
 #include "games/labirin/labirin_history_store.h"
+#include "games/voting/voting_engine.h"
 #include "server/local_compatibility_server.h"
 #include "settings_store.h"
 
@@ -45,11 +46,13 @@ private:
         bool readyPage = false);
     QWidget *createSettingsPage();
     QWidget *createGamesPage();
+    QWidget *createVotingPage();
     void applySettings(const AppSettings &settings);
     void saveSettings();
     void refreshCredentialStatus();
     void refreshLabirinGame();
     void refreshLabirinHistory();
+    void refreshVotingPage();
     void joinLabirinPlayer();
     void moveLabirinPlayer();
 
@@ -59,6 +62,7 @@ private:
     AppSettings settings_;
     labirin::LabirinHistoryStore labirinHistoryStore_;
     labirin::LabirinGameEngine labirinGame_;
+    games::VotingEngine votingEngine_;
     LocalCompatibilityServer localServer_;
     QListWidget *navigation_ = nullptr;
     QStackedWidget *pages_ = nullptr;
@@ -82,6 +86,9 @@ private:
     QComboBox *voiceSpeed_ = nullptr;
     QLabel *settingsStatus_ = nullptr;
     QLabel *labirinStatus_ = nullptr;
+    QLabel *votingStatus_ = nullptr;
+    QLineEdit *votingOptions_ = nullptr;
+    QPlainTextEdit *votingPreview_ = nullptr;
     QLineEdit *labirinUsername_ = nullptr;
     QLineEdit *labirinDirection_ = nullptr;
     QPlainTextEdit *labirinBoard_ = nullptr;
@@ -91,6 +98,8 @@ private:
     QPushButton *labirinStopButton_ = nullptr;
     QPushButton *labirinJoinButton_ = nullptr;
     QPushButton *labirinMoveButton_ = nullptr;
+    QPushButton *votingStartButton_ = nullptr;
+    QPushButton *votingStopButton_ = nullptr;
 };
 
 } // namespace jule

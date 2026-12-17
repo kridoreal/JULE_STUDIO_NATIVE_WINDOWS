@@ -3,6 +3,7 @@
 #include "credential_store.h"
 #include "games/labirin/labirin_game_engine.h"
 #include "games/labirin/labirin_history_store.h"
+#include "games/voting/voting_engine.h"
 #include "settings_store.h"
 
 #include <QHash>
@@ -38,6 +39,7 @@ public:
     quint16 port() const;
     QString errorString() const;
     void setCredentialStore(CredentialStore *credentialStore);
+    void setVotingEngine(games::VotingEngine *votingEngine);
 
 private:
     struct HttpRequest
@@ -66,6 +68,7 @@ private:
         const QByteArray &body,
         bool botRoute = false);
     void serveLabirinAction(QTcpSocket *socket, const QByteArray &body);
+    void serveVotingAction(QTcpSocket *socket, const QByteArray &body);
     void openChatEventStream(QTcpSocket *socket);
     QVariantList recentChatMessages(int limit) const;
     void publishChatEvent(const QByteArray &eventName, const QVariantMap &payload);
@@ -88,6 +91,7 @@ private:
     void reject(QTcpSocket *socket, int statusCode, const QString &reason);
 
     labirin::LabirinGameEngine &gameEngine_;
+    games::VotingEngine *votingEngine_ = nullptr;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
     SettingsStore *settingsStore_ = nullptr;
     CredentialStore *credentialStore_ = nullptr;

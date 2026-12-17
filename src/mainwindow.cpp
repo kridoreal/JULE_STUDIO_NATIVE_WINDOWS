@@ -55,6 +55,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     resize(1180, 760);
     setMinimumSize(900, 600);
     localServer_.setCredentialStore(&credentialStore_);
+    localServer_.setVotingEngine(&votingEngine_);
     setupTrayIcon();
 
     auto *root = new QWidget(this);
@@ -69,6 +70,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         tr("Ringkasan"),
         tr("Live & Platform"),
         tr("Games & Commands"),
+        tr("Voting"),
         tr("Media Share"),
         tr("OBS Overlays"),
         tr("Pengaturan")
@@ -93,6 +95,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
             tr("Kontrak status, reconnect, normalisasi event, SSE, dan WebSocket perlu dipertahankan.")
         }));
     pages_->addWidget(createGamesPage());
+    pages_->addWidget(createVotingPage());
     pages_->addWidget(createPage(
         tr("Media Share"),
         tr("Queue Media Share, provider, dan Throwables belum dipindahkan."),
@@ -139,6 +142,8 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         }
         refreshLabirinGame();
     });
+    connect(&votingEngine_, &games::VotingEngine::stateChanged,
+            this, &MainWindow::refreshVotingPage);
 
     if (localServer_.listen()) {
         const QString overlayUrl = QStringLiteral("http://127.0.0.1:%1/overlay/")
@@ -299,6 +304,80 @@ QWidget *MainWindow::createGamesPage()
     refreshLabirinGame();
     refreshLabirinHistory();
     return page;
+}
+
+QWidget *MainWindow::createVotingPage()
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 28, 36, 24);
+    layout->setSpacing(12);
+
+    auto *heading = new QLabel(tr("Voting Live"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(22);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+
+    auto *description = new QLabel(
+        tr("Voting menerima pilihan dari pesan chat yang masuk. Connector live dan pemberian points belum tersedia."),
+        page);
+    description->setWordWrap(true);
+    layout->addWidget(description);
+
+    votingOptions_ = new QLineEdit(page);
+    votingOptions_->setPlaceholderText(tr("Pilihan dipisahkan koma, contoh: kopi, teh"));
+    layout->addWidget(votingOptions_);
+
+    auto *actions = new QHBoxLayout();
+    votingStartButton_ = new QPushButton(tr("Mulai voting"), page);
+    votingStopButton_ = new QPushButton(tr("Akhiri voting"), page);
+    actions->addWidget(votingStartButton_);
+    actions->addWidget(votingStopButton_);
+    actions->addStretch(1);
+    layout->addLayout(actions);
+
+    votingStatus_ = new QLabel(page);
+    layout->addWidget(votingStatus_);
+    votingPreview_ = new QPlainTextEdit(page);
+    votingPreview_->setReadOnly(true);
+    votingPreview_->setPlaceholderText(tr("Status voting dan hasil akan tampil di sini."));
+    layout->addWidget(votingPreview_, 1);
+
+    connect(votingStartButton_, &QPushButton::clicked, this, [this] {
+        const auto result = votingEngine_.start(votingOptions_->text());
+        if (!result.success) {
+            votingStatus_->setText(result.message);
+        }
+    });
+    connect(votingStopButton_, &QPushButton::clicked, this, [this] {
+        const auto result = votingEngine_.stop();
+        votingStatus_->setText(result.message);
+    });
+
+    refreshVotingPage();
+    return page;
+}
+
+void MainWindow::refreshVotingPage()
+{
+    if (!votingStatus_ || !votingPreview_) {
+        return;
+    }
+
+    const QVariantMap state = votingEngine_.publicState();
+    votingPreview_->setPlainText(QString::fromUtf8(
+        QJsonDocument::fromVariant(QVariant(state)).toJson(QJsonDocument::Indented)));
+    votingStartButton_->setEnabled(true);
+    votingStopButton_->setEnabled(votingEngine_.isActive());
+    if (votingEngine_.isActive()) {
+        votingStatus_->setText(tr("Voting aktif."));
+    } else if (votingEngine_.isShowingFinalResult()) {
+        votingStatus_->setText(tr("Voting selesai; hasil ditampilkan sementara."));
+    } else {
+        votingStatus_->setText(tr("Voting tidak aktif."));
+    }
 }
 
 void MainWindow::refreshLabirinHistory()

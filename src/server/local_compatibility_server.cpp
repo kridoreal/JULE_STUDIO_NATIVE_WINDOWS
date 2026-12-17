@@ -120,6 +120,10 @@ LocalCompatibilityServer::LocalCompatibilityServer(
             this, &LocalCompatibilityServer::acceptConnections);
     connect(&gameEngine_, &labirin::LabirinGameEngine::eventOccurred,
             this, [this] {
+        if (votingEngine_ && votingEngine_->isShowingFinalResult()) {
+            votingEngine_->dismissFinalResult();
+            return;
+        }
         publishOverlayState();
     });
     connect(&heartbeatTimer_, &QTimer::timeout,
@@ -195,6 +199,19 @@ QString LocalCompatibilityServer::errorString() const
 void LocalCompatibilityServer::setCredentialStore(CredentialStore *credentialStore)
 {
     credentialStore_ = credentialStore;
+}
+
+void LocalCompatibilityServer::setVotingEngine(games::VotingEngine *votingEngine)
+{
+    if (votingEngine_) {
+        disconnect(votingEngine_, &games::VotingEngine::stateChanged,
+                   this, &LocalCompatibilityServer::publishOverlayState);
+    }
+    votingEngine_ = votingEngine;
+    if (votingEngine_) {
+        connect(votingEngine_, &games::VotingEngine::stateChanged,
+                this, &LocalCompatibilityServer::publishOverlayState);
+    }
 }
 
 void LocalCompatibilityServer::acceptConnections()
@@ -446,6 +463,10 @@ void LocalCompatibilityServer::dispatch(
         }
         if (path == "/api/labirin/action") {
             serveLabirinAction(socket, request.body);
+            return;
+        }
+        if (path == "/api/voting/action") {
+            serveVotingAction(socket, request.body);
             return;
         }
         respondJson(socket, 404, {{"success", false}, {"reason", "not_found"}});
@@ -700,6 +721,71 @@ void LocalCompatibilityServer::serveLabirinAction(
     }
 
     respondJson(socket, 200, result);
+}
+
+void LocalCompatibilityServer::serveVotingAction(
+    QTcpSocket *socket,
+    const QByteArray &body)
+{
+    if (!votingEngine_) {
+        reject(socket, 503, "voting_unavailable");
+        return;
+    }
+
+    const QJsonDocument document = QJsonDocument::fromJson(body);
+    if (!document.isObject()) {
+        reject(socket, 400, "invalid_json");
+        return;
+    }
+    const QJsonObject input = document.object();
+    for (const QString &key : input.keys()) {
+        if (key != "action" && key != "options") {
+            reject(socket, 400, "unsupported_voting_field");
+            return;
+        }
+    }
+    if (!input.value("action").isString()) {
+        reject(socket, 400, "invalid_voting_action");
+        return;
+    }
+
+    const QString action = input.value("action").toString();
+    if (action == "start") {
+        if (!input.value("options").isString()) {
+            reject(socket, 400, "invalid_voting_options");
+            return;
+        }
+        const games::VotingResult result =
+            votingEngine_->start(input.value("options").toString());
+        if (!result.success) {
+            reject(socket, 400, "invalid_voting_options");
+            return;
+        }
+        respondJson(socket, 200, {
+            {"success", true},
+            {"options", result.options}
+        });
+        return;
+    }
+    if (action == "stop") {
+        if (!input.value("options").isUndefined()) {
+            reject(socket, 400, "unsupported_voting_field");
+            return;
+        }
+        const games::VotingResult result = votingEngine_->stop();
+        if (!result.success) {
+            reject(socket, 409, "voting_not_active");
+            return;
+        }
+        respondJson(socket, 200, {
+            {"success", true},
+            {"message", result.message},
+            {"totalVotes", result.totalVotes},
+            {"winners", result.winners}
+        });
+        return;
+    }
+    reject(socket, 400, "invalid_voting_action");
 }
 
 void LocalCompatibilityServer::serveChatSimulation(
@@ -1166,6 +1252,9 @@ void LocalCompatibilityServer::serveChatSimulation(
         chatMessages_.remove(0);
     }
     chatMessages_.push_back(item);
+    if (votingEngine_ && !botRoute && eventType == "chat") {
+        votingEngine_->castVote(authorName, message);
+    }
     publishChatEvent("message", item);
     QVariantMap response = {
         {"success", true},
@@ -1551,6 +1640,11 @@ void LocalCompatibilityServer::openEventStream(QTcpSocket *socket, const QUrl &u
 
 QVariantMap LocalCompatibilityServer::currentOverlayState() const
 {
+    if (votingEngine_ &&
+        (votingEngine_->isActive() || votingEngine_->isShowingFinalResult())) {
+        return votingEngine_->publicState();
+    }
+
     QVariantMap state = gameEngine_.publicState();
     if (historyStore_) {
         state.insert("allTimeLeaderboard", historyStore_->leaderboard(10));

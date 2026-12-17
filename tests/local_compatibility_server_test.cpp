@@ -97,6 +97,7 @@ private slots:
     void rejectsCrossOriginActions();
     void rejectsTraversalPaths();
     void acceptsFragmentedLargeRequestBodies();
+    void votesFromChatAndPublishesResultsToOverlays();
     void streamsOverlayStateOverSse();
     void servesPersistentLabirinStats();
     void servesSafeLocalConfiguration();
@@ -213,6 +214,57 @@ void LocalCompatibilityServerTest::acceptsFragmentedLargeRequestBodies()
     const QByteArray response = sendRequest(
         server.port(), request, headerEnd + 18 * 1024);
     QVERIFY(response.startsWith("HTTP/1.1 400 Bad Request"));
+}
+
+void LocalCompatibilityServerTest::votesFromChatAndPublishesResultsToOverlays()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::games::VotingEngine votingEngine;
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    server.setVotingEngine(&votingEngine);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray started = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/voting/action",
+            R"({"action":"start","options":"alpha,beta"})"));
+    QVERIFY(started.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(QJsonDocument::fromJson(responseBody(started))
+        .object().value("success").toBool());
+
+    const QByteArray vote = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/chat/simulate",
+            R"({"authorName":"viewer-one","message":"I choose alpha"})"));
+    QVERIFY(vote.startsWith("HTTP/1.1 200 OK"));
+
+    const QByteArray state = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/overlay"));
+    QVERIFY(state.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject statePayload = QJsonDocument::fromJson(responseBody(state)).object();
+    QCOMPARE(statePayload.value("mode").toString(), QString("voting"));
+    QCOMPARE(statePayload.value("tally").toObject().value("alpha").toInt(), 1);
+
+    const QByteArray stopped = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/voting/action",
+            R"({"action":"stop"})"));
+    QVERIFY(stopped.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject result = QJsonDocument::fromJson(responseBody(stopped)).object();
+    QCOMPARE(result.value("totalVotes").toInt(), 1);
+    QCOMPARE(result.value("winners").toArray().first().toString(), QString("alpha"));
 }
 
 void LocalCompatibilityServerTest::streamsOverlayStateOverSse()

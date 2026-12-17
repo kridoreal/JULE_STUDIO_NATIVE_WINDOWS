@@ -32,6 +32,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/games/labirin/labirin_history_store.h
     src/games/labirin/player_manager.cpp
     src/games/labirin/player_manager.h
+    src/games/voting/voting_engine.cpp
+    src/games/voting/voting_engine.h
     src/server/local_compatibility_server.cpp
     src/server/local_compatibility_server.h
     src/settings_store.cpp
@@ -137,6 +139,8 @@ if(BUILD_TESTING)
         src/games/labirin/maze_generator.h
         src/games/labirin/player_manager.cpp
         src/games/labirin/player_manager.h
+        src/games/voting/voting_engine.cpp
+        src/games/voting/voting_engine.h
         src/server/local_compatibility_server.cpp
         src/server/local_compatibility_server.h
         src/settings_store.cpp
@@ -153,4 +157,13 @@ if(BUILD_TESTING)
         target_link_libraries(LocalCompatibilityServerTests PRIVATE Advapi32)
     endif()
     add_test(NAME LocalCompatibilityServerTests COMMAND LocalCompatibilityServerTests)
+
+    qt_add_executable(VotingEngineTests
+        src/games/voting/voting_engine.cpp
+        src/games/voting/voting_engine.h
+        tests/voting_engine_test.cpp
+    )
+    target_include_directories(VotingEngineTests PRIVATE src)
+    target_link_libraries(VotingEngineTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME VotingEngineTests COMMAND VotingEngineTests)
 endif()
