@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTcpSocket>
 #include <QUuid>
@@ -112,6 +113,7 @@ private slots:
     void persistsTtsSettingsThroughCompatibilityApi();
     void ttsCollectsThemeSuggestionsFromChat();
     void ttsConsumesSimulatedChatAndPublishesOverlayState();
+    void ttsSubmitsCloudRewardsWithStableLiveIdentity();
     void votesFromChatAndPublishesResultsToOverlays();
     void streamsOverlayStateOverSse();
     void streamsMediaShareStateOverSse();
@@ -891,6 +893,58 @@ void LocalCompatibilityServerTest::ttsConsumesSimulatedChatAndPublishesOverlaySt
             "/api/tts/action",
             R"({"action":"stop"})"));
     QVERIFY(stopped.startsWith("HTTP/1.1 200 OK"));
+}
+
+void LocalCompatibilityServerTest::ttsSubmitsCloudRewardsWithStableLiveIdentity()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QProcessEnvironment environment;
+    environment.insert(QStringLiteral("JULE_SUPABASE_ENVIRONMENT"), QStringLiteral("staging"));
+    environment.insert(
+        QStringLiteral("SUPABASE_URL_STAGING"),
+        QStringLiteral("https://lflryivejdxiidyovsnk.supabase.co"));
+    environment.insert(
+        QStringLiteral("SUPABASE_PUBLISHABLE_KEY_STAGING"),
+        QStringLiteral("sb_publishable_test_value"));
+    const jule::HostedApiConfiguration configuration =
+        jule::HostedApiConfiguration::fromEnvironment(environment);
+    QVERIFY(configuration.state() == jule::HostedApiConfiguration::State::Ready);
+
+    jule::CredentialStore credentials;
+    jule::HostedCloudClient cloudClient(configuration, credentials);
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    server.setHostedCloudClient(&cloudClient);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray started = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/tts/action",
+            R"({"action":"start","theme":"makanan indonesia"})"));
+    QVERIFY(started.startsWith("HTTP/1.1 200 OK"));
+
+    QTest::ignoreMessage(
+        QtWarningMsg,
+        QRegularExpression(
+            QStringLiteral("^TTS points reward native:tts:[0-9a-f]{64} failed: .*Sesi JULE Cloud.*$")));
+    const QByteArray correctAnswer = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/chat/simulate",
+            R"({"platform":"tiktok","authorName":"viewer","platformUserId":"tiktok-viewer-id","eventId":"tts-event-1","message":"SATE"})"));
+    QVERIFY(correctAnswer.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject payload =
+        QJsonDocument::fromJson(responseBody(correctAnswer)).object();
+    QCOMPARE(payload.value("ttsAnswer").toObject()
+                 .value("answer").toString(),
+             QString("SATE"));
+    QVERIFY(!cloudClient.isBusy());
 }
 
 void LocalCompatibilityServerTest::persistsTtsSettingsThroughCompatibilityApi()
