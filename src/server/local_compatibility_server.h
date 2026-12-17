@@ -12,6 +12,7 @@
 #include "windows_sapi_tts.h"
 #include "live_bridge_manager.h"
 #include "games/tts/tts_engine.h"
+#include "games/warzone/warzone_engine.h"
 
 #include <QHash>
 #include <QObject>
@@ -132,6 +133,7 @@ private:
     WindowsSapiTts windowsSapiTts_;
     LiveBridgeManager liveBridgeManager_;
     games::TtsEngine ttsEngine_;
+    games::WarzoneEngine warzoneEngine_;
     QMetaObject::Connection throwablesSettingsConnection_;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
     SettingsStore *settingsStore_ = nullptr;

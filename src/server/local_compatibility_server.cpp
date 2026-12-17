@@ -190,6 +190,8 @@ LocalCompatibilityServer::LocalCompatibilityServer(
         }
         publishChatEvent(type.toUtf8(), payload);
     });
+    connect(&warzoneEngine_, &games::WarzoneEngine::stateChanged,
+            this, &LocalCompatibilityServer::publishOverlayState);
 }
 
 LocalCompatibilityServer::~LocalCompatibilityServer()
@@ -795,6 +797,36 @@ void LocalCompatibilityServer::dispatch(
     }
 
     if (request.method == "POST") {
+        if (path == "/api/warzone/action") {
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            if (!document.isObject()) {
+                reject(socket, 400, "invalid_json");
+                return;
+            }
+            const QJsonObject input = document.object();
+            const QString action =
+                input.value("action").toString().trimmed().toLower();
+            games::WarzoneOperation result;
+            if (action == "start") {
+                result = warzoneEngine_.start(input.value("initiator").toString());
+            } else if (action == "join") {
+                result = warzoneEngine_.join(input.value("username").toString());
+            } else if (action == "stop") {
+                result = warzoneEngine_.stop(input.value("username").toString());
+            } else if (action == "reset") {
+                result = warzoneEngine_.reset();
+            } else {
+                reject(socket, 400, "invalid_warzone_action");
+                return;
+            }
+            respondJson(socket, result.success ? 200 : 409, {
+                {"success", result.success},
+                {"reason", result.reason},
+                {"message", result.message},
+                {"state", warzoneEngine_.publicState()}
+            });
+            return;
+        }
         if (path == "/api/tts/action") {
             const QJsonDocument document = QJsonDocument::fromJson(request.body);
             if (!document.isObject()) {
@@ -1040,6 +1072,10 @@ void LocalCompatibilityServer::dispatch(
     }
 
     const bool headOnly = request.method == "HEAD";
+    if (path == "/api/warzone/state") {
+        respondJson(socket, 200, warzoneEngine_.publicState(), headOnly);
+        return;
+    }
     if (path == "/api/tts/state") {
         respondJson(socket, 200, ttsEngine_.publicState(), headOnly);
         return;
@@ -2504,7 +2540,19 @@ void LocalCompatibilityServer::serveChatSimulation(
         throwablesEngine_->observePlayer(
             platform, effectivePlatformUserId, username, authorName, eventType);
     }
-    if (eventType == "chat" && siapaEngine_ && siapaEngine_->isActive()) {
+    QVariantMap warzoneAction;
+    if (eventType == "chat" && warzoneEngine_.isActive()) {
+        const QString command = message.trimmed().toLower();
+        if (command == "!join" || command == "!gabung" || command == "!masuk") {
+            const games::WarzoneOperation joined =
+                warzoneEngine_.join(authorName);
+            warzoneAction = {
+                {"accepted", joined.success},
+                {"message", joined.message}
+            };
+            if (joined.success) gameProcessed = true;
+        }
+    } else if (eventType == "chat" && siapaEngine_ && siapaEngine_->isActive()) {
         gameProcessed = true;
         const QString command = message.trimmed().toLower();
         if (command == "!join" || command == "!gabung" || command == "!masuk") {
@@ -3002,6 +3050,9 @@ void LocalCompatibilityServer::serveChatSimulation(
     }
     if (!labirinAction.isEmpty()) {
         response.insert("labirinAction", labirinAction);
+    }
+    if (!warzoneAction.isEmpty()) {
+        response.insert("warzoneAction", warzoneAction);
     }
     if (!throwablesCommand.isEmpty()) {
         response.insert("throwablesCommand", throwablesCommand);

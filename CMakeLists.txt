@@ -60,6 +60,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/live_bridge_manager.h
     src/games/tts/tts_engine.cpp
     src/games/tts/tts_engine.h
+    src/games/warzone/warzone_engine.cpp
+    src/games/warzone/warzone_engine.h
 )
 
 target_include_directories(JuleStudioNative PRIVATE src)
@@ -236,6 +238,8 @@ if(BUILD_TESTING)
         src/live_bridge_manager.h
         src/games/tts/tts_engine.cpp
         src/games/tts/tts_engine.h
+        src/games/warzone/warzone_engine.cpp
+        src/games/warzone/warzone_engine.h
         tests/local_compatibility_server_test.cpp
     )
     target_include_directories(LocalCompatibilityServerTests PRIVATE src)
@@ -317,6 +321,15 @@ if(BUILD_TESTING)
     target_include_directories(SiapaHistoryStoreTests PRIVATE src)
     target_link_libraries(SiapaHistoryStoreTests PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME SiapaHistoryStoreTests COMMAND SiapaHistoryStoreTests)
+
+    qt_add_executable(WarzoneEngineTests
+        src/games/warzone/warzone_engine.cpp
+        src/games/warzone/warzone_engine.h
+        tests/warzone_engine_test.cpp
+    )
+    target_include_directories(WarzoneEngineTests PRIVATE src)
+    target_link_libraries(WarzoneEngineTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME WarzoneEngineTests COMMAND WarzoneEngineTests)
 
     qt_add_executable(TtsEngineTests
         src/games/tts/tts_engine.cpp
