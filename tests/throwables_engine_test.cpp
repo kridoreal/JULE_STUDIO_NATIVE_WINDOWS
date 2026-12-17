@@ -251,6 +251,11 @@ void ThrowablesEngineTest::tracksSimulatedPlayersByPlatformIdentity()
     QCOMPARE(engine.activePlayers().size(), 1);
     QCOMPARE(engine.activePlayers().first().toMap().value("username").toString(),
              QString("viewer_new"));
+    const QVariantMap platforms = engine.platformSnapshot();
+    QCOMPARE(platforms.value("tiktok").toMap().value("connected").toBool(), false);
+    QCOMPARE(platforms.value("tiktok").toMap().value("lastEventAt"),
+             updated.value("lastSeenAt"));
+    QVERIFY(platforms.value("youtube").toMap().value("lastEventAt").isNull());
     QVERIFY(engine.observePlayer(
         "twitch", "external-1", "external", "External", "chat").isEmpty());
 }

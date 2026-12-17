@@ -33,6 +33,7 @@ public:
     QVariantMap historyStats() const;
     QVariantMap customPositions() const;
     QVariantList activePlayers(int limit = 150) const;
+    QVariantMap platformSnapshot() const;
     QVariantMap settings() const;
     QString storageError() const;
 
@@ -84,6 +85,8 @@ private:
     QHash<QString, QVariantMap> activeEvents_;
     QHash<QString, QTimer *> activeTimers_;
     QString storageError_;
+    qint64 tiktokLastEventAt_ = 0;
+    qint64 youtubeLastEventAt_ = 0;
     quint64 processedCount_ = 0;
     quint64 droppedCount_ = 0;
 };

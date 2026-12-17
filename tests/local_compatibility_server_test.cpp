@@ -496,8 +496,12 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
     const QByteArray state = sendRequest(
         server.port(), requestFor(server.port(), "GET", "/api/throwables/state"));
     QVERIFY(state.startsWith("HTTP/1.1 200 OK"));
-    QVERIFY(QJsonDocument::fromJson(responseBody(state)).object()
-        .value("storageAvailable").toBool());
+    const QJsonObject statePayload = QJsonDocument::fromJson(responseBody(state)).object();
+    QVERIFY(statePayload.value("storageAvailable").toBool());
+    QCOMPARE(statePayload.value("platforms").toObject()
+        .value("tiktok").toObject().value("connected").toBool(), false);
+    QVERIFY(statePayload.value("platforms").toObject()
+        .value("tiktok").toObject().value("lastEventAt").isDouble());
 
     const QByteArray removedPosition = sendRequest(
         server.port(),

@@ -2423,7 +2423,8 @@ void LocalCompatibilityServer::openThrowablesEventStream(QTcpSocket *socket)
     socket->flush();
     sendSse(socket, "throwable-init", {
         {"settings", throwablesEngine_->settings()},
-        {"queue", throwablesEngine_->publicState().value("queue")}
+        {"queue", throwablesEngine_->publicState().value("queue")},
+        {"platforms", throwablesEngine_->platformSnapshot()}
     });
 }
 

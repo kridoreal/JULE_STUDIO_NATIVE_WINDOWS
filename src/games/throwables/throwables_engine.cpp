@@ -241,6 +241,7 @@ QVariantMap ThrowablesEngine::publicState() const
         {"storageError", storageError_},
         {"stats", historyStats()},
         {"activePlayers", activePlayers()},
+        {"platforms", platformSnapshot()},
         {"customPositions", positions_},
         {"recentDispatches", QVariantList{}},
         {"options", QVariantMap{
@@ -396,6 +397,29 @@ QVariantList ThrowablesEngine::activePlayers(int limit) const
     return result;
 }
 
+QVariantMap ThrowablesEngine::platformSnapshot() const
+{
+    const QVariant tiktokLastEvent = tiktokLastEventAt_ > 0
+        ? QVariant(tiktokLastEventAt_) : QVariant();
+    const QVariant youtubeLastEvent = youtubeLastEventAt_ > 0
+        ? QVariant(youtubeLastEventAt_) : QVariant();
+    return {
+        {"tiktok", QVariantMap{
+            {"connected", false},
+            {"username", QVariant()},
+            {"viewerCount", 0},
+            {"lastEventAt", tiktokLastEvent}
+        }},
+        {"youtube", QVariantMap{
+            {"connected", false},
+            {"channelId", QVariant()},
+            {"activeVideoId", QVariant()},
+            {"viewerCount", 0},
+            {"lastEventAt", youtubeLastEvent}
+        }}
+    };
+}
+
 QVariantMap ThrowablesEngine::observePlayer(
     const QString &rawPlatform, const QString &rawPlatformUserId,
     const QString &rawUsername, const QString &rawDisplayName,
@@ -437,6 +461,11 @@ QVariantMap ThrowablesEngine::observePlayer(
         {"source", "simulation"}
     };
     activePlayers_.insert(key, player);
+    if (platform == "tiktok") {
+        tiktokLastEventAt_ = now;
+    } else if (platform == "youtube") {
+        youtubeLastEventAt_ = now;
+    }
     if (activePlayers_.size() > kMaximumActivePlayers) {
         auto oldest = activePlayers_.cbegin();
         for (auto it = activePlayers_.cbegin(); it != activePlayers_.cend(); ++it) {
