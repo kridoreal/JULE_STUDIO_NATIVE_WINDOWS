@@ -10,6 +10,8 @@
 #include "games/siapa/siapa_history_store.h"
 #include "games/throwables/throwables_engine.h"
 #include "games/voting/voting_engine.h"
+#include "hosted_api_configuration.h"
+#include "hosted_cloud_client.h"
 #include "server/local_compatibility_server.h"
 #include "settings_store.h"
 
@@ -74,6 +76,7 @@ private:
     QString appDataDirectory_;
     SettingsStore settingsStore_;
     CredentialStore credentialStore_;
+    HostedApiConfiguration hostedApiConfiguration_;
     AppSettings settings_;
     labirin::LabirinHistoryStore labirinHistoryStore_;
     games::SiapaHistoryStore siapaHistoryStore_;
@@ -100,7 +103,13 @@ private:
     QCheckBox *clearDeepgramApiKey_ = nullptr;
     QLineEdit *tiktokApiKey_ = nullptr;
     QCheckBox *clearTiktokApiKey_ = nullptr;
+    QLineEdit *cloudUsername_ = nullptr;
+    QLineEdit *cloudPassword_ = nullptr;
+    QLineEdit *cloudCurrentPassword_ = nullptr;
+    QLineEdit *cloudNewPassword_ = nullptr;
+    QPlainTextEdit *cloudLeaderboard_ = nullptr;
     QLabel *credentialStatus_ = nullptr;
+    QLabel *cloudAuthStatus_ = nullptr;
     QCheckBox *aiChatResponsesEnabled_ = nullptr;
     QComboBox *geminiModel_ = nullptr;
     QComboBox *geminiTtsVoice_ = nullptr;
@@ -162,7 +171,12 @@ private:
     QPushButton *siapaStartButton_ = nullptr;
     QPushButton *siapaStopButton_ = nullptr;
     QPushButton *siapaSendChatButton_ = nullptr;
+    QPushButton *cloudLoginButton_ = nullptr;
+    QPushButton *cloudLogoutButton_ = nullptr;
+    QPushButton *cloudChangePasswordButton_ = nullptr;
+    QPushButton *cloudLeaderboardButton_ = nullptr;
     QNetworkAccessManager *networkAccessManager_ = nullptr;
+    HostedCloudClient *hostedCloudClient_ = nullptr;
     QSpinBox *mediaShareDuration_ = nullptr;
 };
 

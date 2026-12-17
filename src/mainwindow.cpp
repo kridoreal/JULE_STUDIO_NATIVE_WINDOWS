@@ -36,6 +36,7 @@
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QCoreApplication>
+#include <QProcessEnvironment>
 
 #include <exception>
 #include <utility>
@@ -47,6 +48,8 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     : QMainWindow(parent),
       appDataDirectory_(std::move(appDataDirectory)),
       settingsStore_(QDir(appDataDirectory_).filePath("settings.json")),
+      hostedApiConfiguration_(HostedApiConfiguration::fromApplicationEnvironment(
+          QProcessEnvironment::systemEnvironment())),
       settings_(settingsStore_.load()),
       labirinHistoryStore_(QDir(appDataDirectory_).filePath("labirin-history.json")),
       siapaHistoryStore_(QDir(appDataDirectory_).filePath("siapa-history.json")),
@@ -93,6 +96,8 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         statusBar()->showMessage(tr("Throwables: %1").arg(message), 15000);
     });
     networkAccessManager_ = new QNetworkAccessManager(this);
+    hostedCloudClient_ = new HostedCloudClient(
+        hostedApiConfiguration_, credentialStore_, this);
     setupTrayIcon();
 
     auto *root = new QWidget(this);
@@ -1440,10 +1445,21 @@ QWidget *MainWindow::createSettingsPage()
     layout->addWidget(heading);
 
     auto *description = new QLabel(
-        tr("Pengaturan non-rahasia disimpan lokal. API key disimpan di Windows Credential Manager dan tidak ditampilkan kembali; konektor runtime native belum terhubung."),
+        tr("Pengaturan non-rahasia disimpan lokal. Kredensial API key dan sesi JULE Cloud disimpan di Windows Credential Manager; kata sandi login tidak disimpan."),
         page);
     description->setWordWrap(true);
     layout->addWidget(description);
+
+    auto *hostedApiStatus = new QLabel(hostedApiConfiguration_.message(), page);
+    hostedApiStatus->setWordWrap(true);
+    if (hostedApiConfiguration_.state() == HostedApiConfiguration::State::Ready) {
+        hostedApiStatus->setStyleSheet("QLabel { color: #176b3a; }");
+    } else if (hostedApiConfiguration_.state() == HostedApiConfiguration::State::Invalid) {
+        hostedApiStatus->setStyleSheet("QLabel { color: #a12622; }");
+    } else {
+        hostedApiStatus->setStyleSheet("QLabel { color: #775600; }");
+    }
+    layout->addWidget(hostedApiStatus);
 
     auto *form = new QFormLayout();
     tiktokUsername_ = new QLineEdit(settings_.tiktokUsername, page);
@@ -1475,6 +1491,35 @@ QWidget *MainWindow::createSettingsPage()
     clearTiktokApiKey_ = new QCheckBox(tr("Hapus key TikTok tersimpan"), page);
     aiChatResponsesEnabled_ = new QCheckBox(tr("Aktifkan respons AI pada chat"), page);
     aiChatResponsesEnabled_->setChecked(settings_.aiChatResponsesEnabled);
+
+    cloudUsername_ = new QLineEdit(page);
+    cloudUsername_->setMaxLength(32);
+    cloudUsername_->setPlaceholderText(tr("Username JULE Cloud"));
+    cloudPassword_ = new QLineEdit(page);
+    cloudPassword_->setEchoMode(QLineEdit::Password);
+    cloudPassword_->setMaxLength(128);
+    cloudPassword_->setPlaceholderText(tr("Kata sandi (tidak disimpan)"));
+    cloudCurrentPassword_ = new QLineEdit(page);
+    cloudCurrentPassword_->setEchoMode(QLineEdit::Password);
+    cloudCurrentPassword_->setMaxLength(128);
+    cloudCurrentPassword_->setPlaceholderText(tr("Kata sandi saat ini"));
+    cloudNewPassword_ = new QLineEdit(page);
+    cloudNewPassword_->setEchoMode(QLineEdit::Password);
+    cloudNewPassword_->setMaxLength(128);
+    cloudNewPassword_->setPlaceholderText(tr("Kata sandi baru"));
+    cloudLoginButton_ = new QPushButton(tr("Masuk JULE Cloud"), page);
+    cloudLogoutButton_ = new QPushButton(tr("Keluar"), page);
+    cloudChangePasswordButton_ = new QPushButton(tr("Ganti kata sandi"), page);
+    cloudLeaderboardButton_ = new QPushButton(tr("Muat leaderboard cloud"), page);
+    cloudAuthStatus_ = new QLabel(
+        tr("Siapkan koneksi Hosted API Staging untuk masuk."),
+        page);
+    cloudAuthStatus_->setWordWrap(true);
+    cloudLeaderboard_ = new QPlainTextEdit(page);
+    cloudLeaderboard_->setReadOnly(true);
+    cloudLeaderboard_->setMaximumHeight(160);
+    cloudLeaderboard_->setPlaceholderText(
+        tr("Leaderboard JULE Cloud akan tampil di sini."));
 
     geminiModel_ = new QComboBox(page);
     geminiModel_->addItems({
@@ -1514,6 +1559,19 @@ QWidget *MainWindow::createSettingsPage()
     form->addRow(tr("TikTok API key"), tiktokApiKey_);
     form->addRow(QString(), clearTiktokApiKey_);
     form->addRow(QString(), aiChatResponsesEnabled_);
+    form->addRow(tr("Username cloud"), cloudUsername_);
+    form->addRow(tr("Kata sandi cloud"), cloudPassword_);
+    form->addRow(tr("Password saat ini"), cloudCurrentPassword_);
+    form->addRow(tr("Password baru"), cloudNewPassword_);
+    auto *cloudActions = new QHBoxLayout();
+    cloudActions->addWidget(cloudLoginButton_);
+    cloudActions->addWidget(cloudLogoutButton_);
+    cloudActions->addWidget(cloudChangePasswordButton_);
+    cloudActions->addWidget(cloudLeaderboardButton_);
+    cloudActions->addStretch(1);
+    form->addRow(QString(), cloudActions);
+    form->addRow(QString(), cloudAuthStatus_);
+    form->addRow(tr("Peringkat cloud"), cloudLeaderboard_);
     auto *formContent = new QWidget(page);
     formContent->setLayout(form);
     auto *formScrollArea = new QScrollArea(page);
@@ -1526,6 +1584,81 @@ QWidget *MainWindow::createSettingsPage()
     credentialStatus_->setWordWrap(true);
     layout->addWidget(credentialStatus_);
     refreshCredentialStatus();
+
+    const auto refreshCloudControls = [this] {
+        const bool authenticated = hostedCloudClient_->isAuthenticated();
+        const bool busy = hostedCloudClient_->isBusy();
+        const bool loginAvailable =
+            hostedApiConfiguration_.state() == HostedApiConfiguration::State::Ready &&
+            credentialStore_.isAvailable();
+        const bool passwordResetRequired =
+            hostedCloudClient_->user()
+                .value(QStringLiteral("requiresPasswordReset")).toBool();
+        cloudUsername_->setEnabled(loginAvailable && !authenticated && !busy);
+        cloudPassword_->setEnabled(loginAvailable && !authenticated && !busy);
+        cloudLoginButton_->setEnabled(loginAvailable && !authenticated && !busy);
+        cloudLogoutButton_->setEnabled(authenticated && !busy);
+        cloudCurrentPassword_->setEnabled(authenticated && !busy);
+        cloudNewPassword_->setEnabled(authenticated && !busy);
+        cloudChangePasswordButton_->setEnabled(authenticated && !busy);
+        cloudLeaderboardButton_->setEnabled(
+            authenticated && !busy && !passwordResetRequired);
+    };
+    connect(hostedCloudClient_, &HostedCloudClient::statusChanged,
+            this, [this](const QString &message) {
+        cloudAuthStatus_->setText(message);
+    });
+    connect(hostedCloudClient_, &HostedCloudClient::sessionChanged,
+            this, [this, refreshCloudControls](const QVariantMap &user) {
+        const QString username = user.value(QStringLiteral("username")).toString();
+        if (!username.isEmpty()) {
+            cloudUsername_->setText(username);
+        }
+        refreshCloudControls();
+    });
+    connect(hostedCloudClient_, &HostedCloudClient::busyChanged,
+            this, [refreshCloudControls](bool) {
+        refreshCloudControls();
+    });
+    connect(hostedCloudClient_, &HostedCloudClient::leaderboardLoaded,
+            this, [this](const QVariantList &entries) {
+        QStringList lines;
+        for (const QVariant &entry : entries) {
+            const QVariantMap row = entry.toMap();
+            const QString username = row.value(QStringLiteral("username")).toString();
+            const QString displayName = row.value(QStringLiteral("displayName")).toString();
+            lines.push_back(QStringLiteral("#%1 %2 (%3) - %4 poin, level %5")
+                .arg(row.value(QStringLiteral("rank")).toInt())
+                .arg(displayName.isEmpty() ? username : displayName)
+                .arg(row.value(QStringLiteral("platform")).toString())
+                .arg(row.value(QStringLiteral("points")).toLongLong())
+                .arg(row.value(QStringLiteral("level")).toInt()));
+        }
+        cloudLeaderboard_->setPlainText(lines.isEmpty()
+            ? tr("Belum ada data leaderboard.")
+            : lines.join(QLatin1Char('\n')));
+    });
+    connect(cloudLoginButton_, &QPushButton::clicked, this, [this] {
+        const QString username = cloudUsername_->text();
+        const QString password = cloudPassword_->text();
+        cloudPassword_->clear();
+        hostedCloudClient_->login(username, password);
+    });
+    connect(cloudLogoutButton_, &QPushButton::clicked,
+            hostedCloudClient_, &HostedCloudClient::logout);
+    connect(cloudChangePasswordButton_, &QPushButton::clicked, this, [this] {
+        const QString currentPassword = cloudCurrentPassword_->text();
+        const QString newPassword = cloudNewPassword_->text();
+        cloudCurrentPassword_->clear();
+        cloudNewPassword_->clear();
+        hostedCloudClient_->changePassword(currentPassword, newPassword);
+    });
+    connect(cloudLeaderboardButton_, &QPushButton::clicked,
+            this, [this] {
+        hostedCloudClient_->loadLeaderboard();
+    });
+    refreshCloudControls();
+    hostedCloudClient_->restoreSession();
 
     auto *saveButton = new QPushButton(tr("Simpan pengaturan"), page);
     connect(saveButton, &QPushButton::clicked, this, [this] {

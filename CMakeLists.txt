@@ -21,6 +21,10 @@ qt_add_executable(JuleStudioNative WIN32
     src/app_paths.h
     src/credential_store.cpp
     src/credential_store.h
+    src/hosted_cloud_client.cpp
+    src/hosted_cloud_client.h
+    src/hosted_api_configuration.cpp
+    src/hosted_api_configuration.h
     src/games/quiz/quiz_engine.cpp
     src/games/quiz/quiz_engine.h
     src/games/quiz/quiz_question_generator.cpp
@@ -97,6 +101,35 @@ if(BUILD_TESTING)
         target_link_libraries(CredentialStoreTests PRIVATE Advapi32)
     endif()
     add_test(NAME CredentialStoreTests COMMAND CredentialStoreTests)
+
+    qt_add_executable(HostedApiConfigurationTests
+        src/hosted_api_configuration.cpp
+        src/hosted_api_configuration.h
+        tests/hosted_api_configuration_test.cpp
+    )
+    target_include_directories(HostedApiConfigurationTests PRIVATE src)
+    target_link_libraries(HostedApiConfigurationTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME HostedApiConfigurationTests COMMAND HostedApiConfigurationTests)
+
+    qt_add_executable(HostedCloudClientTests
+        src/credential_store.cpp
+        src/credential_store.h
+        src/hosted_api_configuration.cpp
+        src/hosted_api_configuration.h
+        src/hosted_cloud_client.cpp
+        src/hosted_cloud_client.h
+        tests/hosted_cloud_client_test.cpp
+    )
+    target_include_directories(HostedCloudClientTests PRIVATE src)
+    target_link_libraries(HostedCloudClientTests PRIVATE
+        Qt6::Core
+        Qt6::Network
+        Qt6::Test
+    )
+    if(WIN32)
+        target_link_libraries(HostedCloudClientTests PRIVATE Advapi32)
+    endif()
+    add_test(NAME HostedCloudClientTests COMMAND HostedCloudClientTests)
 
     qt_add_executable(MazeGeneratorTests
         src/games/labirin/maze_generator.cpp

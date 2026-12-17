@@ -11,7 +11,8 @@ enum class CredentialId
 {
     GeminiApiKey,
     DeepgramApiKey,
-    TikTokApiKey
+    TikTokApiKey,
+    JuleCloudSession
 };
 
 struct CredentialChange

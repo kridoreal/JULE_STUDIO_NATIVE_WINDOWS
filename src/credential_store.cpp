@@ -212,6 +212,9 @@ QString CredentialStore::targetName(CredentialId id) const
     case CredentialId::TikTokApiKey:
         suffix = "TikTok API key";
         break;
+    case CredentialId::JuleCloudSession:
+        suffix = "JULE Cloud session";
+        break;
     default:
         fail("Unknown credential identifier.");
     }
