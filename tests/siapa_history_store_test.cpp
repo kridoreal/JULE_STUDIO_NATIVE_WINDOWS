@@ -56,20 +56,37 @@ void SiapaHistoryStoreTest::aggregatesResultsAndRanksLeaderboard()
             {"points", 120},
             {"rank", 1},
             {"survivedRounds", 2}
+        },
+        QVariantMap{
+            {"username", "Delta"},
+            {"displayName", "Delta"},
+            {"points", 200},
+            {"rank", 0},
+            {"survivedRounds", 0}
         }
     };
     QVERIFY(store.recordGameResult("session-two", secondGame, 2, false));
 
     jule::games::SiapaHistoryStore reopened(filePath);
     const QVariantList leaderboard = reopened.leaderboard(10);
-    QCOMPARE(leaderboard.size(), 3);
-    QCOMPARE(leaderboard.at(0).toMap().value("username").toString(), QString("Alpha"));
-    QCOMPARE(leaderboard.at(0).toMap().value("totalPoints").toInt(), 130);
-    QCOMPARE(leaderboard.at(0).toMap().value("gamesPlayed").toInt(), 2);
-    QCOMPARE(leaderboard.at(0).toMap().value("wins").toInt(), 1);
-    QCOMPARE(leaderboard.at(0).toMap().value("top3").toInt(), 2);
-    QCOMPARE(leaderboard.at(0).toMap().value("bestRank").toInt(), 1);
-    QCOMPARE(leaderboard.at(1).toMap().value("username").toString(), QString("Gamma"));
+    QCOMPARE(leaderboard.size(), 4);
+    QCOMPARE(leaderboard.at(0).toMap().value("username").toString(), QString("Delta"));
+    QCOMPARE(leaderboard.at(0).toMap().value("totalPoints").toInt(), 200);
+    const QVariantMap alphaStats = reopened.playerStats("@alpha");
+    QCOMPARE(alphaStats.value("totalPoints").toLongLong(), qlonglong(130));
+    QCOMPARE(alphaStats.value("gamesPlayed").toInt(), 2);
+    QCOMPARE(alphaStats.value("wins").toInt(), 1);
+    QCOMPARE(alphaStats.value("top3").toInt(), 2);
+    QCOMPARE(alphaStats.value("bestRank").toInt(), 1);
+    QCOMPARE(alphaStats.value("totalSurvivalRounds").toLongLong(), qlonglong(5));
+    QCOMPARE(
+        reopened.leaderboard(10, "wins").first().toMap().value("username").toString(),
+        QString("Alpha"));
+    QCOMPARE(
+        reopened.leaderboard(10, "total_survival_rounds")
+            .first().toMap().value("username").toString(),
+        QString("Alpha"));
+    QCOMPARE(reopened.playerStats("Unknown").value("gamesPlayed").toInt(), 0);
     QCOMPARE(reopened.leaderboard(0).size(), 1);
 }
 

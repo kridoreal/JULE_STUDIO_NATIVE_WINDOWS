@@ -593,10 +593,32 @@ void LocalCompatibilityServer::dispatch(
         const int limit = validLimit && parsedLimit != 0
             ? std::clamp(parsedLimit, 1, 100)
             : 10;
+        const QString sortBy = QUrlQuery(url).queryItemValue("sort");
         try {
             respondJson(socket, 200, {
                 {"success", true},
-                {"leaderboard", siapaEngine_->leaderboard(limit)}
+                {"leaderboard", siapaEngine_->leaderboard(limit, sortBy)}
+            }, headOnly);
+        } catch (const std::exception &) {
+            reject(socket, 503, "siapa_history_unavailable");
+        }
+        return;
+    }
+    const QString siapaPlayerStatsPrefix = QStringLiteral("/api/siapa/stats/");
+    if (path.startsWith(siapaPlayerStatsPrefix)) {
+        const QString username = path.mid(siapaPlayerStatsPrefix.size());
+        if (username.isEmpty() || username.contains(QLatin1Char('/'))) {
+            reject(socket, 400, "username_required");
+            return;
+        }
+        if (!siapaEngine_ || !siapaEngine_->hasHistoryStore()) {
+            reject(socket, 503, "siapa_history_unavailable");
+            return;
+        }
+        try {
+            respondJson(socket, 200, {
+                {"success", true},
+                {"stats", siapaEngine_->playerStats(username)}
             }, headOnly);
         } catch (const std::exception &) {
             reject(socket, 503, "siapa_history_unavailable");

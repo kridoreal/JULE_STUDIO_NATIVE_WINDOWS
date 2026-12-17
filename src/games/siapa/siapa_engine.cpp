@@ -218,9 +218,18 @@ QString SiapaEngine::status() const
     return status_;
 }
 
-QVariantList SiapaEngine::leaderboard(int limit) const
+QVariantList SiapaEngine::leaderboard(
+    int limit,
+    const QString &sortBy) const
 {
-    return historyStore_ ? historyStore_->leaderboard(limit) : QVariantList();
+    return historyStore_
+        ? historyStore_->leaderboard(limit, sortBy)
+        : QVariantList();
+}
+
+QVariantMap SiapaEngine::playerStats(const QString &username) const
+{
+    return historyStore_ ? historyStore_->playerStats(username) : QVariantMap();
 }
 
 bool SiapaEngine::hasHistoryStore() const

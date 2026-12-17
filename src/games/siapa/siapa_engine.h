@@ -36,7 +36,10 @@ public:
     bool isLobby() const;
     QString status() const;
     QVariantMap publicState() const;
-    QVariantList leaderboard(int limit = 10) const;
+    QVariantList leaderboard(
+        int limit = 10,
+        const QString &sortBy = QStringLiteral("total_points")) const;
+    QVariantMap playerStats(const QString &username) const;
     bool hasHistoryStore() const;
 
 signals:

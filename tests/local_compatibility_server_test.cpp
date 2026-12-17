@@ -417,13 +417,24 @@ void LocalCompatibilityServerTest::startsSiapaAndRoutesSimulatedPlayerCommands()
         true));
     const QByteArray populatedLeaderboard = sendRequest(
         server.port(),
-        requestFor(server.port(), "GET", "/api/siapa/leaderboard?limit=1"));
+        requestFor(
+            server.port(),
+            "GET",
+            "/api/siapa/leaderboard?limit=1&sort=total_survival_rounds"));
     QVERIFY(populatedLeaderboard.startsWith("HTTP/1.1 200 OK"));
     const QJsonArray leaderboardEntries = QJsonDocument::fromJson(
         responseBody(populatedLeaderboard)).object().value("leaderboard").toArray();
     QCOMPARE(leaderboardEntries.size(), 1);
     QCOMPARE(leaderboardEntries.first().toObject().value("username").toString(),
              QString("history-viewer"));
+    const QByteArray playerStats = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/siapa/stats/history-viewer"));
+    QVERIFY(playerStats.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject statsPayload = QJsonDocument::fromJson(
+        responseBody(playerStats)).object();
+    QCOMPARE(statsPayload.value("stats").toObject()
+        .value("totalPoints").toInt(), 25);
 
     const QByteArray joined = sendRequest(
         server.port(),

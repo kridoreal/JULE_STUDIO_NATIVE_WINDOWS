@@ -13,6 +13,7 @@
 #include <QPair>
 #include <QSaveFile>
 #include <QSet>
+#include <QStringList>
 
 #include <algorithm>
 #include <cmath>
@@ -166,9 +167,45 @@ struct PlayerTotals
     int gamesPlayed = 0;
     int wins = 0;
     int top3 = 0;
+    qint64 totalSurvivalRounds = 0;
     int bestRank = std::numeric_limits<int>::max();
     QString lastPlayed;
 };
+
+QHash<QString, PlayerTotals> aggregatePlayers(const QJsonArray &games)
+{
+    QHash<QString, PlayerTotals> totals;
+    for (const QJsonValue &gameValue : games) {
+        const QJsonObject game = gameValue.toObject();
+        const QString recordedAt = game.value("recordedAt").toString();
+        for (const QJsonValue &playerValue : game.value("players").toArray()) {
+            const QJsonObject player = playerValue.toObject();
+            const QString username = normalizeUsername(
+                player.value("username").toString());
+            const QString key = username.toCaseFolded();
+            PlayerTotals &entry = totals[key];
+            if (entry.gamesPlayed == 0) {
+                entry.username = username;
+            }
+            entry.displayName = player.value("displayName").toString(username);
+            entry.totalPoints += player.value("points").toInt();
+            entry.totalSurvivalRounds += player.value("survivedRounds").toInt();
+            ++entry.gamesPlayed;
+            entry.lastPlayed = recordedAt;
+            const int rank = player.value("rank").toInt();
+            if (rank == 1) {
+                ++entry.wins;
+            }
+            if (rank >= 1 && rank <= 3) {
+                ++entry.top3;
+            }
+            if (rank > 0) {
+                entry.bestRank = std::min(entry.bestRank, rank);
+            }
+        }
+    }
+    return totals;
+}
 
 } // namespace
 
@@ -263,50 +300,40 @@ bool SiapaHistoryStore::recordGameResult(
     return true;
 }
 
-QVariantList SiapaHistoryStore::leaderboard(int limit) const
+QVariantList SiapaHistoryStore::leaderboard(
+    int limit,
+    const QString &sortBy) const
 {
-    const QJsonArray games = readGames(filePath_);
-    QHash<QString, PlayerTotals> totals;
-    for (const QJsonValue &gameValue : games) {
-        const QJsonObject game = gameValue.toObject();
-        const QString recordedAt = game.value("recordedAt").toString();
-        for (const QJsonValue &playerValue : game.value("players").toArray()) {
-            const QJsonObject player = playerValue.toObject();
-            const QString username = normalizeUsername(
-                player.value("username").toString());
-            const QString key = username.toCaseFolded();
-            PlayerTotals &entry = totals[key];
-            if (entry.gamesPlayed == 0) {
-                entry.username = username;
-            }
-            entry.displayName = player.value("displayName").toString(username);
-            entry.totalPoints += player.value("points").toInt();
-            ++entry.gamesPlayed;
-            entry.lastPlayed = recordedAt;
-            const int rank = player.value("rank").toInt();
-            if (rank == 1) {
-                ++entry.wins;
-            }
-            if (rank >= 1 && rank <= 3) {
-                ++entry.top3;
-            }
-            if (rank > 0) {
-                entry.bestRank = std::min(entry.bestRank, rank);
-            }
-        }
-    }
+    const QHash<QString, PlayerTotals> totals = aggregatePlayers(readGames(filePath_));
 
     QList<QPair<QString, PlayerTotals>> ordered;
     ordered.reserve(totals.size());
     for (auto iterator = totals.cbegin(); iterator != totals.cend(); ++iterator) {
         ordered.push_back({iterator.key(), iterator.value()});
     }
-    std::sort(ordered.begin(), ordered.end(), [](const auto &left, const auto &right) {
+    const QStringList supportedSorts = {
+        QStringLiteral("total_points"),
+        QStringLiteral("wins"),
+        QStringLiteral("total_survival_rounds")
+    };
+    const QString sortKey = supportedSorts.contains(sortBy)
+        ? sortBy
+        : QStringLiteral("total_points");
+    std::sort(ordered.begin(), ordered.end(), [sortKey](const auto &left, const auto &right) {
         const PlayerTotals &a = left.second;
         const PlayerTotals &b = right.second;
+        if (sortKey == "wins" && a.wins != b.wins) {
+            return a.wins > b.wins;
+        }
+        if (sortKey == "total_survival_rounds" &&
+            a.totalSurvivalRounds != b.totalSurvivalRounds) {
+            return a.totalSurvivalRounds > b.totalSurvivalRounds;
+        }
+        if (sortKey == "total_points" && a.totalPoints != b.totalPoints) {
+            return a.totalPoints > b.totalPoints;
+        }
         if (a.wins != b.wins) return a.wins > b.wins;
         if (a.totalPoints != b.totalPoints) return a.totalPoints > b.totalPoints;
-        if (a.top3 != b.top3) return a.top3 > b.top3;
         return left.first < right.first;
     });
 
@@ -325,12 +352,37 @@ QVariantList SiapaHistoryStore::leaderboard(int limit) const
             {"wins", entry.wins},
             {"top3", entry.top3},
             {"bestRank", entry.bestRank == std::numeric_limits<int>::max()
-                 ? QVariant()
+                 ? QVariant(QStringLiteral("-"))
                  : QVariant(entry.bestRank)},
+            {"totalSurvivalRounds", entry.totalSurvivalRounds},
             {"lastPlayed", entry.lastPlayed}
         });
     }
     return result;
+}
+
+QVariantMap SiapaHistoryStore::playerStats(const QString &rawUsername) const
+{
+    const QString username = normalizeUsername(rawUsername);
+    if (username.isEmpty()) {
+        fail("Siapa player stats require a username.");
+    }
+
+    const QHash<QString, PlayerTotals> totals = aggregatePlayers(readGames(filePath_));
+    const PlayerTotals entry = totals.value(username.toCaseFolded());
+    const bool found = totals.contains(username.toCaseFolded());
+    return {
+        {"username", found ? entry.username : username},
+        {"displayName", found ? entry.displayName : username},
+        {"totalPoints", entry.totalPoints},
+        {"gamesPlayed", entry.gamesPlayed},
+        {"wins", entry.wins},
+        {"top3", entry.top3},
+        {"bestRank", entry.bestRank == std::numeric_limits<int>::max()
+             ? QVariant(QStringLiteral("-"))
+             : QVariant(entry.bestRank)},
+        {"totalSurvivalRounds", entry.totalSurvivalRounds}
+    };
 }
 
 } // namespace jule::games
