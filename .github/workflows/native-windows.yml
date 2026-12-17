@@ -52,8 +52,16 @@ jobs:
           ctest --test-dir build -C Release --output-on-failure --verbose
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Direct QtTest diagnostics for the failed CTest targets:"
-            & build\Release\LabirinHistoryStoreTests.exe -v2
-            & build\Release\LocalCompatibilityServerTests.exe -v2
+            & build\Release\LabirinHistoryStoreTests.exe -v2 -o history-test-output.txt,txt
+            Write-Host "LabirinHistoryStoreTests exit code: $LASTEXITCODE"
+            if (Test-Path history-test-output.txt) {
+              Get-Content history-test-output.txt
+            }
+            & build\Release\LocalCompatibilityServerTests.exe -v2 -o server-test-output.txt,txt
+            Write-Host "LocalCompatibilityServerTests exit code: $LASTEXITCODE"
+            if (Test-Path server-test-output.txt) {
+              Get-Content server-test-output.txt
+            }
             exit 1
           }
 
