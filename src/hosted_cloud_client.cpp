@@ -536,51 +536,83 @@ void HostedCloudClient::applyPoints(
         transaction.value(QStringLiteral("metadata")).toMap();
     body.insert(QStringLiteral("metadata"), QJsonObject::fromVariantMap(metadata));
 
+    sendPointsTransaction(body, std::move(callback), 0);
+}
+
+void HostedCloudClient::sendPointsTransaction(
+    const QJsonObject &body,
+    PointOperationCallback callback,
+    int attempt)
+{
     requestAuthenticated(
         QStringLiteral("POST"),
         QStringLiteral("/v1/points/apply"),
         body,
         {},
-        [this, callback = std::move(callback)](const Response &response) mutable {
-            if (!response.success) {
-                callback(false, {}, errorMessage(response));
+        [this, body, callback = std::move(callback), attempt](
+            const Response &response) mutable {
+            const bool retryable = !response.success &&
+                (response.status == 0 || response.status == 408 ||
+                 response.status >= 500);
+            if (retryable && attempt == 0) {
+                QTimer::singleShot(
+                    500,
+                    this,
+                    [this, body, callback = std::move(callback), attempt]() mutable {
+                        sendPointsTransaction(
+                            body, std::move(callback), attempt + 1);
+                    });
                 return;
             }
-            if (!response.data.isArray() || response.data.toArray().isEmpty() ||
-                !response.data.toArray().first().isObject()) {
-                callback(false, {}, QStringLiteral(
-                    "Respons transaksi poin JULE Cloud tidak valid."));
-                return;
-            }
-            const QJsonObject row = response.data.toArray().first().toObject();
-            if (!row.value(QStringLiteral("success")).isBool()) {
-                callback(false, {}, QStringLiteral(
-                    "Respons transaksi poin JULE Cloud tidak valid."));
-                return;
-            }
-
-            QVariantMap result = {
-                {QStringLiteral("success"), row.value(QStringLiteral("success")).toBool()},
-                {QStringLiteral("duplicate"), row.value(QStringLiteral("duplicate")).toBool()},
-                {QStringLiteral("reason"), row.value(QStringLiteral("reason")).toString()},
-                {QStringLiteral("transactionId"),
-                 row.value(QStringLiteral("transaction_id")).toString()},
-                {QStringLiteral("profileId"), row.value(QStringLiteral("profile_id")).toString()}
-            };
-            const QJsonValue balance = row.value(QStringLiteral("balance"));
-            if (balance.isNull() || balance.isUndefined()) {
-                result.insert(QStringLiteral("points"), QVariant());
-            } else {
-                qint64 points = 0;
-                if (!readSafeInteger(balance, points) || points < 0) {
-                    callback(false, {}, QStringLiteral(
-                        "Respons transaksi poin JULE Cloud memuat saldo yang tidak valid."));
-                    return;
-                }
-                result.insert(QStringLiteral("points"), points);
-            }
-            callback(true, result, {});
+            finishPointsTransaction(response, std::move(callback));
         });
+}
+
+void HostedCloudClient::finishPointsTransaction(
+    const Response &response,
+    PointOperationCallback callback)
+{
+    if (!response.success) {
+        callback(false, {
+            {QStringLiteral("httpStatus"), response.status},
+            {QStringLiteral("code"), response.code}
+        }, errorMessage(response));
+        return;
+    }
+    if (!response.data.isArray() || response.data.toArray().isEmpty() ||
+        !response.data.toArray().first().isObject()) {
+        callback(false, {}, QStringLiteral(
+            "Respons transaksi poin JULE Cloud tidak valid."));
+        return;
+    }
+    const QJsonObject row = response.data.toArray().first().toObject();
+    if (!row.value(QStringLiteral("success")).isBool()) {
+        callback(false, {}, QStringLiteral(
+            "Respons transaksi poin JULE Cloud tidak valid."));
+        return;
+    }
+
+    QVariantMap result = {
+        {QStringLiteral("success"), row.value(QStringLiteral("success")).toBool()},
+        {QStringLiteral("duplicate"), row.value(QStringLiteral("duplicate")).toBool()},
+        {QStringLiteral("reason"), row.value(QStringLiteral("reason")).toString()},
+        {QStringLiteral("transactionId"),
+         row.value(QStringLiteral("transaction_id")).toString()},
+        {QStringLiteral("profileId"), row.value(QStringLiteral("profile_id")).toString()}
+    };
+    const QJsonValue balance = row.value(QStringLiteral("balance"));
+    if (balance.isNull() || balance.isUndefined()) {
+        result.insert(QStringLiteral("points"), QVariant());
+    } else {
+        qint64 points = 0;
+        if (!readSafeInteger(balance, points) || points < 0) {
+            callback(false, {}, QStringLiteral(
+                "Respons transaksi poin JULE Cloud memuat saldo yang tidak valid."));
+            return;
+        }
+        result.insert(QStringLiteral("points"), points);
+    }
+    callback(true, result, {});
 }
 
 void HostedCloudClient::send(

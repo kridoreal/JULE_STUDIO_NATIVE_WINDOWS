@@ -43,6 +43,15 @@ public:
     ThrowablesResult resetItems();
     ThrowablesResult saveSettings(const QVariantMap &patch);
     ThrowablesResult triggerTestThrow(const QVariantMap &input);
+    ThrowablesResult reservePaidThrow(
+        const QVariantMap &sender,
+        const QVariantMap &target,
+        const QString &itemId,
+        const QString &eventId);
+    ThrowablesResult completePaidThrow(
+        const QString &reservationId,
+        qint64 senderBalanceAfter);
+    void cancelPaidThrow(const QString &reservationId);
     ThrowablesResult savePlayerPosition(const QVariantMap &input);
     ThrowablesResult removePlayerPosition(const QVariantMap &input);
     QVariantMap observePlayer(const QString &platform, const QString &platformUserId,
@@ -61,6 +70,7 @@ signals:
 private:
     QVariantMap queueStatus() const;
     bool enqueueEvent(const QVariantMap &event, int priority, QString &reason);
+    void releasePaidThrowReservation(const QString &reservationId);
     void pumpQueue();
     void completeEvent(const QString &eventId);
     QVariantMap resolvePlayerCoordinates(
@@ -82,6 +92,12 @@ private:
     QHash<QString, QVariantMap> activePlayers_;
     QVariantMap settings_;
     QVector<QVariantMap> queue_;
+    QHash<QString, QVariantMap> pendingPaidThrows_;
+    QHash<QString, QString> pendingPaidThrowCooldowns_;
+    QHash<QString, QString> pendingPaidThrowUsers_;
+    QHash<QString, QString> pendingPaidThrowEvents_;
+    QHash<QString, qint64> itemCooldowns_;
+    QHash<QString, qint64> userCooldowns_;
     QHash<QString, QVariantMap> activeEvents_;
     QHash<QString, QTimer *> activeTimers_;
     QString storageError_;

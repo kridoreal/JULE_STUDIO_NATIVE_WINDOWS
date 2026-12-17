@@ -18,6 +18,8 @@ private slots:
     void settingsChangesPersistAndRejectInvalidValues();
     void emptyCatalogReseedsDefaultsAndPreservesSettings();
     void testThrowDispatchesOverlayCompatibleEvent();
+    void paidThrowsReserveAndCommitIdempotently();
+    void paidThrowReservationsRespectQueueCapacity();
     void tracksSimulatedPlayersByPlatformIdentity();
     void resolvesTargetsWithPlatformHints();
     void playerPositionsPersistClampAndDelete();
@@ -190,6 +192,88 @@ void ThrowablesEngineTest::testThrowDispatchesOverlayCompatibleEvent()
     QCOMPARE(restored.historyEntries().size(), 1);
     QCOMPARE(restored.historyEntries().first().toMap()
         .value("itemId").toString(), QString("sandal"));
+}
+
+void ThrowablesEngineTest::paidThrowsReserveAndCommitIdempotently()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString filePath = directory.filePath("throwables.json");
+    jule::games::ThrowablesEngine engine(filePath);
+    QSignalSpy dispatched(&engine, &jule::games::ThrowablesEngine::eventDispatched);
+    const QVariantMap sender = {
+        {"platform", "tiktok"}, {"platformUserId", "sender-1"},
+        {"username", "sender"}, {"displayName", "Sender"}
+    };
+    const QVariantMap target = {
+        {"platform", "youtube"}, {"platformUserId", "target-1"},
+        {"username", "target"}, {"displayName", "Target"}
+    };
+
+    const auto firstReservation =
+        engine.reservePaidThrow(sender, target, "sandal", "event-1");
+    QVERIFY2(firstReservation.success, qPrintable(firstReservation.reason));
+    QCOMPARE(engine.publicState().value("queue").toMap()
+                 .value("pendingCount").toInt(), 1);
+    const auto blockedByPendingCooldown =
+        engine.reservePaidThrow(sender, target, "sandal", "event-2");
+    QVERIFY(!blockedByPendingCooldown.success);
+    QCOMPARE(blockedByPendingCooldown.reason, QString("cooldown_active"));
+
+    const QString reservationId =
+        firstReservation.value.value("reservationId").toString();
+    engine.cancelPaidThrow(reservationId);
+    const auto retryReservation =
+        engine.reservePaidThrow(sender, target, "sandal", "event-2");
+    QVERIFY2(retryReservation.success, qPrintable(retryReservation.reason));
+    const auto committed = engine.completePaidThrow(
+        retryReservation.value.value("reservationId").toString(), 70);
+    QVERIFY2(committed.success, qPrintable(committed.reason));
+    const QVariantMap event = committed.value.value("event").toMap();
+    QCOMPARE(event.value("isTest").toBool(), false);
+    QCOMPARE(event.value("senderBalanceAfter").toLongLong(), qlonglong(70));
+    QVERIFY(event.value("pointsSpent").toInt() > 0);
+    QCOMPARE(dispatched.size(), 1);
+    QCOMPARE(engine.historyEntries(50, {}, {}, {}, false).size(), 1);
+
+    const auto duplicate =
+        engine.reservePaidThrow(sender, target, "sandal", "event-2");
+    QVERIFY(!duplicate.success);
+    QCOMPARE(duplicate.reason, QString("duplicate_event"));
+    const auto spamLimited =
+        engine.reservePaidThrow(sender, target, "bom", "event-3");
+    QVERIFY(!spamLimited.success);
+    QCOMPARE(spamLimited.reason, QString("spam_rate_limited"));
+    jule::games::ThrowablesEngine restored(filePath);
+    QCOMPARE(restored.historyEntries(50, {}, {}, {}, false).size(), 1);
+}
+
+void ThrowablesEngineTest::paidThrowReservationsRespectQueueCapacity()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::games::ThrowablesEngine engine(directory.filePath("throwables.json"));
+    QVERIFY(engine.saveSettings({
+        {"maxQueueSize", 5}, {"maxConcurrent", 1}
+    }).success);
+    for (int index = 0; index < 6; ++index) {
+        const auto testThrow = engine.triggerTestThrow({
+            {"itemId", "sandal"},
+            {"senderName", QStringLiteral("sender-%1").arg(index)},
+            {"targetName", QStringLiteral("target-%1").arg(index)}
+        });
+        QVERIFY2(testThrow.success, qPrintable(testThrow.reason));
+    }
+
+    const auto reserved = engine.reservePaidThrow({
+        {"platform", "tiktok"}, {"platformUserId", "sender-1"},
+        {"username", "sender"}, {"displayName", "Sender"}
+    }, {
+        {"platform", "youtube"}, {"platformUserId", "target-1"},
+        {"username", "target"}, {"displayName", "Target"}
+    }, "sandal", "event-full");
+    QVERIFY(!reserved.success);
+    QCOMPARE(reserved.reason, QString("queue_full"));
 }
 
 void ThrowablesEngineTest::playerPositionsPersistClampAndDelete()

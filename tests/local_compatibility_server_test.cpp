@@ -101,7 +101,7 @@ private slots:
     void servesHealthAndOverlayAssets();
     void exposesLabirinStateAndActions();
     void servesMediaShareQueueActions();
-    void requiresCloudSessionForChatBalance();
+    void requiresCloudSessionForCloudChatCommands();
     void servesThrowablesCatalogAndSettings();
     void rejectsCrossOriginActions();
     void rejectsTraversalPaths();
@@ -291,7 +291,7 @@ void LocalCompatibilityServerTest::servesMediaShareQueueActions()
     QVERIFY(invalid.startsWith("HTTP/1.1 400 Bad Request"));
 }
 
-void LocalCompatibilityServerTest::requiresCloudSessionForChatBalance()
+void LocalCompatibilityServerTest::requiresCloudSessionForCloudChatCommands()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -332,6 +332,32 @@ void LocalCompatibilityServerTest::requiresCloudSessionForChatBalance()
     QCOMPARE(payload.value("item").toObject().value("author").toObject()
                  .value("platformUserId").toString(),
              QString("youtube-viewer-id"));
+
+    const QByteArray targetMessage = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"youtube","authorName":"host","platformUserId":"youtube-host-id","message":"hello"})"));
+    QVERIFY(targetMessage.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray missingEventId = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"tiktok","authorName":"viewer","platformUserId":"tiktok-viewer-id","message":"!lempar @host sandal"})"));
+    QVERIFY(missingEventId.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject missingEventCommand = QJsonDocument::fromJson(
+        responseBody(missingEventId)).object().value("throwablesCommand").toObject();
+    QCOMPARE(missingEventCommand.value("reason").toString(), QString("event_id_required"));
+
+    const QByteArray unauthenticatedThrow = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"tiktok","authorName":"viewer","platformUserId":"tiktok-viewer-id","eventId":"chat-event-1","message":"!lempar @host sandal"})"));
+    QVERIFY(unauthenticatedThrow.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject unauthenticatedThrowCommand = QJsonDocument::fromJson(
+        responseBody(unauthenticatedThrow)).object().value("throwablesCommand").toObject();
+    QCOMPARE(unauthenticatedThrowCommand.value("reason").toString(),
+             QString("points_request_failed"));
+    QCOMPARE(throwablesEngine.publicState().value("queue").toMap()
+                 .value("pendingCount").toInt(), 0);
 }
 
 void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()

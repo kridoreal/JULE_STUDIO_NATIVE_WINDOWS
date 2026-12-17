@@ -2,6 +2,7 @@
 #include "hosted_cloud_client.h"
 
 #include <QDateTime>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -1579,7 +1580,7 @@ void LocalCompatibilityServer::serveChatSimulation(
     }
     const QStringList allowedKeys = {
         "platform", "type", "authorName", "message",
-        "platformUserId",
+        "platformUserId", "eventId",
         "isOwner", "isMod", "isMember", "amount", "purchaseAmount",
         "coinValue", "giftType", "giftName", "giftIcon", "giftPictureUrl",
         "color", "memberTier", "repeatCount", "level", "milestoneMonths",
@@ -1646,13 +1647,27 @@ void LocalCompatibilityServer::serveChatSimulation(
             return;
         }
     }
+    QString chatEventId;
+    if (!input.value("eventId").isUndefined()) {
+        if (!input.value("eventId").isString()) {
+            reject(socket, 400, "invalid_event_id");
+            return;
+        }
+        chatEventId = input.value("eventId").toString().trimmed();
+        static const QRegularExpression eventIdPattern(
+            QStringLiteral("^[A-Za-z0-9._:-]{1,128}$"));
+        if (!eventIdPattern.match(chatEventId).hasMatch()) {
+            reject(socket, 400, "invalid_event_id");
+            return;
+        }
+    }
     const auto containsControl = [](const QString &value) {
         return std::any_of(value.cbegin(), value.cend(), [](QChar character) {
             return character.isNull() || character.category() == QChar::Other_Control;
         });
     };
     if (containsControl(authorName) || containsControl(message) ||
-        containsControl(platformUserId)) {
+        containsControl(platformUserId) || containsControl(chatEventId)) {
         reject(socket, 400, "invalid_chat_payload");
         return;
     }
@@ -2089,7 +2104,15 @@ void LocalCompatibilityServer::serveChatSimulation(
 
     QVariantMap throwablesCommand;
     QVariantMap hostedBalanceIdentity;
+    QVariantMap hostedThrowIdentity;
+    QString hostedThrowReservationId;
+    QString hostedThrowTransactionId;
+    QString hostedThrowEventId;
+    QString hostedThrowDescription;
+    QString hostedThrowIdempotencyKey;
+    int hostedThrowPrice = 0;
     bool hostedBalanceRequested = false;
+    bool hostedThrowRequested = false;
     if (!botRoute && eventType == "chat" && throwablesEngine_) {
         const QStringList commandParts = message.split(
             QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
@@ -2270,12 +2293,112 @@ void LocalCompatibilityServer::serveChatSimulation(
                         };
                     } else if (resolutionStatus == "found") {
                         const QVariantMap target = resolution.value("player").toMap();
-                        throwablesCommand = {
-                            {"handled", true}, {"success", false},
-                            {"reason", "points_service_unavailable"},
-                            {"target", target}, {"item", selectedItem},
-                            {"message", "Target terdeteksi, tetapi lemparan belum aktif karena layanan points belum dipindahkan."}
-                        };
+                        const QString pointsPlatform = platform;
+                        const QString pointsUserId = platformUserId.isEmpty() &&
+                                pointsPlatform == QStringLiteral("simulasi")
+                            ? username
+                            : platformUserId;
+                        if (!hostedCloudClient_) {
+                            throwablesCommand = {
+                                {"handled", true}, {"success", false},
+                                {"reason", "points_service_unavailable"},
+                                {"target", target}, {"item", selectedItem},
+                                {"message", "Layanan points JULE Cloud belum tersedia."}
+                            };
+                        } else if ((pointsPlatform != QStringLiteral("youtube") &&
+                                    pointsPlatform != QStringLiteral("tiktok") &&
+                                    pointsPlatform != QStringLiteral("simulasi")) ||
+                                   pointsUserId.isEmpty()) {
+                            throwablesCommand = {
+                                {"handled", true}, {"success", false},
+                                {"reason", "platform_user_id_required"},
+                                {"target", target}, {"item", selectedItem},
+                                {"message", "Lemparan cloud memerlukan ID platform stabil pada event chat."}
+                            };
+                        } else if (selectedItem.value("price").toInt() > 0 &&
+                                   chatEventId.isEmpty()) {
+                            throwablesCommand = {
+                                {"handled", true}, {"success", false},
+                                {"reason", "event_id_required"},
+                                {"target", target}, {"item", selectedItem},
+                                {"message", "Lemparan berbayar memerlukan eventId stabil agar transaksi tidak terduplikasi."}
+                            };
+                        } else {
+                            const QString throwEventId = chatEventId.isEmpty()
+                                ? item.value("id").toString()
+                                : chatEventId;
+                            const QVariantMap sender = {
+                                {"platform", pointsPlatform},
+                                {"platformUserId", pointsUserId},
+                                {"username", username},
+                                {"displayName", authorName}
+                            };
+                            const games::ThrowablesResult reservation =
+                                throwablesEngine_->reservePaidThrow(
+                                    sender,
+                                    target,
+                                    selectedItem.value("id").toString(),
+                                    throwEventId);
+                            if (!reservation.success) {
+                                const QString reason = reservation.reason;
+                                QString messageForViewer =
+                                    QStringLiteral("Lemparan belum diproses (%1).")
+                                        .arg(reason);
+                                if (reason == QStringLiteral("queue_full")) {
+                                    messageForViewer =
+                                        QStringLiteral("Antrean lemparan penuh; poin belum dipotong.");
+                                } else if (reason == QStringLiteral("cooldown_active")) {
+                                    const int seconds = std::max(
+                                        1,
+                                        static_cast<int>(std::ceil(
+                                            reservation.value.value("remainingMs").toDouble() /
+                                            1000.0)));
+                                    messageForViewer = QStringLiteral(
+                                        "Item masih cooldown untuk @%1 (%2 detik).")
+                                        .arg(username).arg(seconds);
+                                } else if (reason == QStringLiteral("duplicate_event")) {
+                                    messageForViewer =
+                                        QStringLiteral("Perintah lempar duplikat diabaikan.");
+                                } else if (reason == QStringLiteral("system_disabled")) {
+                                    messageForViewer =
+                                        QStringLiteral("Fitur Throwables sedang dinonaktifkan.");
+                                } else if (reason == QStringLiteral("persistence_unavailable")) {
+                                    messageForViewer =
+                                        QStringLiteral("Riwayat Throwables tidak tersedia; poin belum dipotong.");
+                                }
+                                throwablesCommand = {
+                                    {"handled", true}, {"success", false},
+                                    {"reason", reason}, {"target", target},
+                                    {"item", selectedItem},
+                                    {"message", messageForViewer}
+                                };
+                            } else {
+                                hostedThrowRequested = true;
+                                hostedThrowIdentity = sender;
+                                hostedThrowReservationId =
+                                    reservation.value.value("reservationId").toString();
+                                hostedThrowTransactionId =
+                                    reservation.value.value("transactionId").toString();
+                                hostedThrowEventId =
+                                    reservation.value.value("eventId").toString();
+                                hostedThrowPrice = selectedItem.value("price").toInt();
+                                hostedThrowDescription = QStringLiteral("Lempar %1 ke @%2")
+                                    .arg(selectedItem.value("name").toString(),
+                                         target.value("username").toString());
+                                const QByteArray idempotencyMaterial = QStringList{
+                                    pointsPlatform,
+                                    pointsUserId,
+                                    QStringLiteral("throwables"),
+                                    throwEventId
+                                }.join(QLatin1Char('\n')).toUtf8();
+                                hostedThrowIdempotencyKey =
+                                    QStringLiteral("native:throwables:%1")
+                                        .arg(QString::fromLatin1(
+                                            QCryptographicHash::hash(
+                                                idempotencyMaterial,
+                                                QCryptographicHash::Sha256).toHex()));
+                            }
+                        }
                     } else {
                         throwablesCommand = {
                             {"handled", true}, {"success", false},
@@ -2386,6 +2509,206 @@ void LocalCompatibilityServer::serveChatSimulation(
                 response.insert("throwablesCommand", command);
                 guardedServer->respondJson(guardedSocket.data(), 200, response);
             });
+        return;
+    }
+    if (hostedThrowRequested) {
+        QPointer<QTcpSocket> guardedSocket(socket);
+        QPointer<LocalCompatibilityServer> guardedServer(this);
+        const auto finishResponse =
+            [guardedServer, guardedSocket, response](QVariantMap command) mutable {
+                if (!guardedServer || !guardedSocket) {
+                    return;
+                }
+                QVariantMap payload = response;
+                payload.insert("throwablesCommand", command);
+                guardedServer->respondJson(guardedSocket.data(), 200, payload);
+            };
+        const auto refundCharge = [
+            guardedServer,
+            finishResponse,
+            hostedThrowIdentity,
+            hostedThrowPrice,
+            hostedThrowTransactionId,
+            hostedThrowEventId,
+            hostedThrowDescription,
+            hostedThrowIdempotencyKey
+        ](const QString &failureReason, const QString &failureMessage) mutable {
+            if (hostedThrowPrice <= 0) {
+                finishResponse({
+                    {"handled", true}, {"success", false},
+                    {"reason", failureReason}, {"message", failureMessage}
+                });
+                return;
+            }
+            if (!guardedServer || !guardedServer->hostedCloudClient_) {
+                finishResponse({
+                    {"handled", true}, {"success", false},
+                    {"reason", "refund_not_confirmed"},
+                    {"message", "Transaksi gagal setelah poin terpotong; pengembalian belum terkonfirmasi."}
+                });
+                return;
+            }
+
+            const QString refundEventId =
+                hostedThrowEventId + QStringLiteral(":refund");
+            const QByteArray refundMaterial =
+                (hostedThrowIdempotencyKey + QStringLiteral(":refund")).toUtf8();
+            const QString refundIdempotencyKey =
+                QStringLiteral("native:throwables-refund:%1")
+                    .arg(QString::fromLatin1(
+                        QCryptographicHash::hash(
+                            refundMaterial, QCryptographicHash::Sha256).toHex()));
+            QVariantMap refundTransaction = hostedThrowIdentity;
+            refundTransaction.insert("amount", hostedThrowPrice);
+            refundTransaction.insert("source", "throwables_refund");
+            refundTransaction.insert(
+                "description", QStringLiteral("Refund lemparan %1")
+                                   .arg(hostedThrowDescription));
+            refundTransaction.insert("idempotencyKey", refundIdempotencyKey);
+            refundTransaction.insert("eventId", refundEventId);
+            guardedServer->hostedCloudClient_->applyPoints(
+                refundTransaction,
+                [finishResponse, failureReason, failureMessage](
+                    bool refundRequestSucceeded,
+                    QVariantMap refundResult,
+                    QString refundError) mutable {
+                    const bool refundSucceeded = refundRequestSucceeded &&
+                        refundResult.value("success").toBool();
+                    finishResponse({
+                        {"handled", true}, {"success", false},
+                        {"reason", refundSucceeded
+                            ? failureReason
+                            : QStringLiteral("refund_not_confirmed")},
+                        {"refundConfirmed", refundSucceeded},
+                        {"message", refundSucceeded
+                            ? QStringLiteral("%1 Poin telah dikembalikan.")
+                                  .arg(failureMessage)
+                            : QStringLiteral(
+                                  "%1 Pengembalian poin belum terkonfirmasi; hubungi streamer.")
+                                  .arg(failureMessage + QLatin1Char(' ') + refundError)}
+                    });
+                });
+        };
+        const HostedCloudClient::PointOperationCallback pointResult =
+            [
+                guardedServer,
+                hostedThrowReservationId,
+                hostedThrowIdentity,
+                hostedThrowPrice,
+                refundCharge,
+                finishResponse
+            ](bool requestSucceeded,
+              QVariantMap result,
+              QString errorMessage) mutable {
+                if (!guardedServer || !guardedServer->throwablesEngine_) {
+                    return;
+                }
+                if (!requestSucceeded) {
+                    guardedServer->throwablesEngine_->cancelPaidThrow(
+                        hostedThrowReservationId);
+                    const int httpStatus =
+                        result.value("httpStatus").toInt();
+                    const bool transactionStatusUnknown =
+                        hostedThrowPrice > 0 &&
+                        (httpStatus == 0 || httpStatus == 408 || httpStatus >= 500);
+                    finishResponse({
+                        {"handled", true}, {"success", false},
+                        {"reason", transactionStatusUnknown
+                            ? QStringLiteral("transaction_status_unknown")
+                            : QStringLiteral("points_request_failed")},
+                        {"message", transactionStatusUnknown
+                            ? QStringLiteral(
+                                  "Status potongan poin belum terkonfirmasi. Cek saldo dan ulangi hanya dengan eventId yang sama.")
+                            : errorMessage}
+                    });
+                    return;
+                }
+                if (hostedThrowPrice > 0 &&
+                    !result.value("success").toBool()) {
+                    guardedServer->throwablesEngine_->cancelPaidThrow(
+                        hostedThrowReservationId);
+                    const QString reason =
+                        result.value("reason").toString().isEmpty()
+                            ? QStringLiteral("transaction_failed")
+                            : result.value("reason").toString();
+                    bool balanceOk = false;
+                    const qlonglong balance =
+                        result.value("points").toLongLong(&balanceOk);
+                    QString message;
+                    if (reason == QStringLiteral("insufficient_balance")) {
+                        message = balanceOk
+                            ? QStringLiteral(
+                                  "Saldo @%1 tidak cukup. Butuh %2 poin, saldo saat ini %3 poin.")
+                                  .arg(hostedThrowIdentity.value("username").toString())
+                                  .arg(hostedThrowPrice)
+                                  .arg(balance)
+                            : QStringLiteral(
+                                  "Saldo tidak cukup untuk item ini; dibutuhkan %1 poin.")
+                                  .arg(hostedThrowPrice);
+                    } else {
+                        message = QStringLiteral(
+                            "Transaksi poin gagal (%1); lemparan dibatalkan.")
+                                      .arg(reason);
+                    }
+                    QVariantMap command = {
+                        {"handled", true}, {"success", false},
+                        {"reason", reason}, {"required", hostedThrowPrice},
+                        {"message", message}
+                    };
+                    if (balanceOk) {
+                        command.insert("balance", balance);
+                    }
+                    finishResponse(command);
+                    return;
+                }
+
+                bool balanceOk = false;
+                const qlonglong balance = result.value("points").toLongLong(&balanceOk);
+                if (!balanceOk || balance < 0) {
+                    guardedServer->throwablesEngine_->cancelPaidThrow(
+                        hostedThrowReservationId);
+                    refundCharge(
+                        QStringLiteral("invalid_points_response"),
+                        QStringLiteral("Saldo transaksi tidak valid."));
+                    return;
+                }
+                const games::ThrowablesResult committed =
+                    guardedServer->throwablesEngine_->completePaidThrow(
+                        hostedThrowReservationId, balance);
+                if (!committed.success) {
+                    guardedServer->throwablesEngine_->cancelPaidThrow(
+                        hostedThrowReservationId);
+                    refundCharge(
+                        committed.reason,
+                        QStringLiteral("Lemparan tidak dapat dimasukkan ke antrean."));
+                    return;
+                }
+                QVariantMap command = {
+                    {"handled", true}, {"success", true},
+                    {"event", committed.value.value("event")},
+                    {"pointsSpent", committed.value.value("pointsSpent")},
+                    {"balanceAfter", committed.value.value("balanceAfter")},
+                    {"message", committed.value.value("message")}
+                };
+                finishResponse(command);
+            };
+
+        if (hostedThrowPrice > 0) {
+            QVariantMap transaction = hostedThrowIdentity;
+            transaction.insert("amount", -hostedThrowPrice);
+            transaction.insert("source", "throwables");
+            transaction.insert(
+                "description", hostedThrowDescription);
+            transaction.insert("idempotencyKey", hostedThrowIdempotencyKey);
+            transaction.insert("eventId", hostedThrowEventId);
+            transaction.insert("metadata", QVariantMap{
+                {"native", true},
+                {"throwTransactionId", hostedThrowTransactionId}
+            });
+            hostedCloudClient_->applyPoints(transaction, pointResult);
+        } else {
+            hostedCloudClient_->getPoints(hostedThrowIdentity, pointResult);
+        }
         return;
     }
     respondJson(socket, 200, response);

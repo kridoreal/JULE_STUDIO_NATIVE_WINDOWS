@@ -1,5 +1,6 @@
 #include "games/throwables/throwables_engine.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -26,6 +27,7 @@ constexpr qsizetype kMaximumHistoryEntries = 2000;
 constexpr int kMaximumHistoryPageSize = 200;
 constexpr int kMaximumCustomPositions = 500;
 constexpr int kMaximumActivePlayers = 500;
+constexpr int kMaximumItemCooldowns = 5000;
 
 struct PositionSlot
 {
@@ -633,6 +635,7 @@ QVariantMap ThrowablesEngine::queueStatus() const
         {"maxQueueSize", settings_.value("maxQueueSize")},
         {"maxConcurrent", settings_.value("maxConcurrent")},
         {"queuedCount", queue_.size()},
+        {"pendingCount", pendingPaidThrows_.size()},
         {"activeCount", activeEvents_.size()},
         {"processedCount", static_cast<qint64>(processedCount_)},
         {"droppedCount", static_cast<qint64>(droppedCount_)}
@@ -648,7 +651,9 @@ bool ThrowablesEngine::enqueueEvent(
         return false;
     }
     const int maximum = settings_.value("maxQueueSize").toInt();
-    const int capacity = maximum + (priority > 0 ? 5 : 0);
+    const int capacity = pendingPaidThrows_.isEmpty() && priority > 0
+        ? maximum + 5
+        : maximum - pendingPaidThrows_.size();
     if (queue_.size() >= capacity) {
         ++droppedCount_;
         reason = "queue_full";
@@ -1153,6 +1158,11 @@ ThrowablesResult ThrowablesEngine::saveSettings(const QVariantMap &patch)
         }
         next.insert(setting.first, value);
     }
+    if (patch.contains("maxQueueSize") && !pendingPaidThrows_.isEmpty() &&
+        next.value("maxQueueSize").toInt() <
+            queue_.size() + pendingPaidThrows_.size()) {
+        return {false, 409, "queue_capacity_has_pending_reservations", {}};
+    }
 
     const QVariantMap previous = settings_;
     settings_ = next;
@@ -1239,6 +1249,377 @@ ThrowablesResult ThrowablesEngine::removePlayerPosition(const QVariantMap &input
     }
     emit stateChanged();
     return {true, 200, {}, {{"removed", true}}};
+}
+
+ThrowablesResult ThrowablesEngine::reservePaidThrow(
+    const QVariantMap &senderInput,
+    const QVariantMap &targetInput,
+    const QString &itemId,
+    const QString &eventId)
+{
+    if (!settings_.value("enabled").toBool()) {
+        return {false, 403, "system_disabled", {}};
+    }
+    if (!storageError_.isEmpty()) {
+        return {false, 503, "persistence_unavailable", {}};
+    }
+
+    const auto normalizedIdentity = [](const QVariantMap &input) {
+        QVariantMap identity = input;
+        const QString platform = normalizedPlatform(
+            input.value("platform").toString());
+        const QString platformUserId =
+            input.value("platformUserId").toString().trimmed();
+        QString username = input.value("username").toString().trimmed();
+        QString displayName = input.value("displayName").toString().trimmed();
+        while (username.startsWith(QLatin1Char('@'))) username.remove(0, 1);
+        while (displayName.startsWith(QLatin1Char('@'))) displayName.remove(0, 1);
+        static const QRegularExpression controls(QStringLiteral("[\\x00-\\x1F\\x7F]"));
+        if (platform.isEmpty() || platformUserId.isEmpty() ||
+            platformUserId.size() > 128 || username.isEmpty() ||
+            username.size() > 128 || displayName.size() > 128 ||
+            controls.match(platformUserId).hasMatch() ||
+            controls.match(username).hasMatch() ||
+            controls.match(displayName).hasMatch()) {
+            return QVariantMap{};
+        }
+        identity.insert("platform", platform);
+        identity.insert("platformUserId", platformUserId);
+        identity.insert("username", username);
+        identity.insert("displayName", displayName.isEmpty() ? username : displayName);
+        identity.insert("key", playerKey(platform, platformUserId));
+        return identity;
+    };
+    const QVariantMap sender = normalizedIdentity(senderInput);
+    const QVariantMap target = normalizedIdentity(targetInput);
+    if (sender.isEmpty() || target.isEmpty()) {
+        return {false, 400, "invalid_player_identity", {}};
+    }
+    if (sender.value("key") == target.value("key")) {
+        return {false, 400, "self_throw", {}};
+    }
+
+    static const QRegularExpression eventPattern(
+        QStringLiteral("^[A-Za-z0-9._:-]{1,128}$"));
+    const QString cleanEventId = eventId.trimmed();
+    if (!eventPattern.match(cleanEventId).hasMatch()) {
+        return {false, 400, "invalid_event_id", {}};
+    }
+    const QByteArray transactionMaterial = QStringList{
+        sender.value("platform").toString(),
+        sender.value("platformUserId").toString(),
+        cleanEventId
+    }.join(QLatin1Char('\n')).toUtf8();
+    const QString transactionId = QStringLiteral("thr_%1").arg(
+        QString::fromLatin1(
+            QCryptographicHash::hash(
+                transactionMaterial, QCryptographicHash::Sha256).toHex()));
+    for (const QVariant &entry : history_) {
+        const QVariantMap historyEntry = entry.toMap();
+        if (historyEntry.value("id").toString() == transactionId ||
+            historyEntry.value("transactionId").toString() == transactionId) {
+            return {false, 409, "duplicate_event", {}};
+        }
+    }
+    if (pendingPaidThrowEvents_.contains(transactionId)) {
+        return {false, 409, "duplicate_event", {}};
+    }
+
+    QVariantMap selectedItem;
+    for (const QVariant &entry : items_) {
+        const QVariantMap item = entry.toMap();
+        if (item.value("id").toString() == itemId.trimmed()) {
+            selectedItem = item;
+            break;
+        }
+    }
+    if (selectedItem.isEmpty()) {
+        return {false, 404, "item_not_found", {}};
+    }
+    if (!selectedItem.value("enabled").toBool()) {
+        return {false, 400, "item_disabled", {}};
+    }
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (auto it = itemCooldowns_.begin(); it != itemCooldowns_.end();) {
+        if (it.value() <= now) {
+            it = itemCooldowns_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = userCooldowns_.begin(); it != userCooldowns_.end();) {
+        if (it.value() <= now) {
+            it = userCooldowns_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    const QString senderKey = sender.value("key").toString();
+    const int userRateLimitMs = settings_.value("userRateLimitMs").toInt();
+    const qint64 userCooldownUntil = userCooldowns_.value(senderKey);
+    if (userCooldownUntil > now) {
+        return {
+            false, 429, "spam_rate_limited",
+            {{"remainingMs", userCooldownUntil - now}}
+        };
+    }
+    if (pendingPaidThrowUsers_.contains(senderKey)) {
+        return {false, 429, "spam_rate_limited", {}};
+    }
+    const int cooldownMs = selectedItem.value("cooldownMs").toInt();
+    const QString cooldownKey = sender.value("key").toString() +
+        QLatin1Char('|') + selectedItem.value("id").toString();
+    const qint64 cooldownUntil = itemCooldowns_.value(cooldownKey);
+    if (cooldownUntil > now) {
+        return {
+            false, 429, "cooldown_active",
+            {{"remainingMs", cooldownUntil - now}}
+        };
+    }
+    if (pendingPaidThrowCooldowns_.contains(cooldownKey)) {
+        return {false, 429, "cooldown_active", {}};
+    }
+
+    const int capacity = settings_.value("maxQueueSize").toInt();
+    if (queue_.size() + pendingPaidThrows_.size() >= capacity) {
+        return {false, 409, "queue_full", {}};
+    }
+
+    const QString reservationId =
+        QUuid::createUuid().toString(QUuid::WithoutBraces);
+    pendingPaidThrows_.insert(reservationId, {
+        {"eventId", cleanEventId},
+        {"transactionId", transactionId},
+        {"senderKey", senderKey},
+        {"cooldownKey", cooldownKey},
+        {"cooldownMs", cooldownMs},
+        {"userRateLimitMs", userRateLimitMs},
+        {"reservedAt", now},
+        {"sender", sender},
+        {"target", target},
+        {"item", selectedItem}
+    });
+    pendingPaidThrowCooldowns_.insert(cooldownKey, reservationId);
+    pendingPaidThrowUsers_.insert(senderKey, reservationId);
+    pendingPaidThrowEvents_.insert(transactionId, reservationId);
+    emit stateChanged();
+    return {
+        true, 200, {},
+        {
+            {"reservationId", reservationId},
+            {"transactionId", transactionId},
+            {"eventId", cleanEventId},
+            {"item", selectedItem}
+        }
+    };
+}
+
+ThrowablesResult ThrowablesEngine::completePaidThrow(
+    const QString &reservationId,
+    qint64 senderBalanceAfter)
+{
+    const auto reservationIt = pendingPaidThrows_.constFind(reservationId);
+    if (reservationIt == pendingPaidThrows_.cend()) {
+        return {false, 404, "throw_reservation_not_found", {}};
+    }
+    if (senderBalanceAfter < 0 ||
+        static_cast<double>(senderBalanceAfter) > 9007199254740991.0) {
+        releasePaidThrowReservation(reservationId);
+        emit stateChanged();
+        return {false, 400, "invalid_balance", {}};
+    }
+
+    const QVariantMap reservation = reservationIt.value();
+    const QVariantMap sender = reservation.value("sender").toMap();
+    const QVariantMap target = reservation.value("target").toMap();
+    const QVariantMap selectedItem = reservation.value("item").toMap();
+    const QString transactionId = reservation.value("transactionId").toString();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const QString createdAt =
+        QDateTime::fromMSecsSinceEpoch(now, Qt::UTC).toString(Qt::ISODateWithMs);
+    const int pointsSpent = selectedItem.value("price").toInt();
+    const QVariantMap eventItem = {
+        {"id", selectedItem.value("id")},
+        {"name", selectedItem.value("name")},
+        {"icon", selectedItem.value("icon")},
+        {"price", pointsSpent},
+        {"throwAnimation", selectedItem.value("throwAnimation")},
+        {"impactAnimation", selectedItem.value("impactAnimation")},
+        {"soundEffect", selectedItem.value("soundEffect")},
+        {"durationMs", selectedItem.value("durationMs")}
+    };
+    const QVariantMap event = {
+        {"id", transactionId},
+        {"transactionId", transactionId},
+        {"isTest", false},
+        {"sender", QVariantMap{
+            {"key", sender.value("key")},
+            {"platform", sender.value("platform")},
+            {"platformUserId", sender.value("platformUserId")},
+            {"username", sender.value("username")},
+            {"displayName", sender.value("displayName")},
+            {"avatarUrl", sender.value("avatarUrl")}
+        }},
+        {"target", QVariantMap{
+            {"key", target.value("key")},
+            {"platform", target.value("platform")},
+            {"platformUserId", target.value("platformUserId")},
+            {"username", target.value("username")},
+            {"displayName", target.value("displayName")},
+            {"avatarUrl", target.value("avatarUrl")}
+        }},
+        {"item", eventItem},
+        {"pointsSpent", pointsSpent},
+        {"senderBalanceAfter", senderBalanceAfter},
+        {"positions", resolveThrowPair(
+            sender.value("platform").toString(),
+            sender.value("platformUserId").toString(),
+            target.value("platform").toString(),
+            target.value("platformUserId").toString())},
+        {"settingsSnapshot", QVariantMap{
+            {"layoutMode", settings_.value("layoutMode")},
+            {"overlayScale", settings_.value("overlayScale")},
+            {"volume", settings_.value("volume")},
+            {"muted", settings_.value("muted")},
+            {"showSenderBadge", settings_.value("showSenderBadge")},
+            {"showTargetBadge", settings_.value("showTargetBadge")}
+        }},
+        {"createdAt", createdAt},
+        {"timestamp", now}
+    };
+    const QVariantMap historyEntry = {
+        {"id", transactionId},
+        {"transactionId", transactionId},
+        {"senderPlatform", sender.value("platform")},
+        {"senderPlatformUserId", sender.value("platformUserId")},
+        {"senderUsername", sender.value("username")},
+        {"senderDisplayName", sender.value("displayName")},
+        {"targetPlatform", target.value("platform")},
+        {"targetPlatformUserId", target.value("platformUserId")},
+        {"targetUsername", target.value("username")},
+        {"targetDisplayName", target.value("displayName")},
+        {"itemId", selectedItem.value("id")},
+        {"itemName", selectedItem.value("name")},
+        {"itemIcon", selectedItem.value("icon")},
+        {"pointsSpent", pointsSpent},
+        {"status", "completed"},
+        {"isTest", false},
+        {"createdAt", createdAt}
+    };
+    QString historyError;
+    if (!validateHistoryRow(historyEntry, historyError)) {
+        releasePaidThrowReservation(reservationId);
+        emit stateChanged();
+        return {false, 400, historyError, {}};
+    }
+
+    const QVariantList previousHistory = history_;
+    history_.push_back(historyEntry);
+    if (history_.size() > kMaximumHistoryEntries) {
+        history_.removeFirst();
+    }
+    if (!save()) {
+        history_ = previousHistory;
+        releasePaidThrowReservation(reservationId);
+        emit stateChanged();
+        return {false, 500, "persistence_failed", {}};
+    }
+
+    const QString cooldownKey = reservation.value("cooldownKey").toString();
+    const int cooldownMs = reservation.value("cooldownMs").toInt();
+    const QString senderKey = reservation.value("senderKey").toString();
+    const int userRateLimitMs = reservation.value("userRateLimitMs").toInt();
+    releasePaidThrowReservation(reservationId);
+    if (cooldownMs > 0) {
+        itemCooldowns_.insert(cooldownKey, now + cooldownMs);
+        if (itemCooldowns_.size() > kMaximumItemCooldowns) {
+            auto oldest = itemCooldowns_.begin();
+            for (auto it = itemCooldowns_.begin(); it != itemCooldowns_.end(); ++it) {
+                if (it.value() < oldest.value()) {
+                    oldest = it;
+                }
+            }
+            itemCooldowns_.erase(oldest);
+        }
+    }
+
+    QString queueError;
+    if (!enqueueEvent(event, 0, queueError)) {
+        history_ = previousHistory;
+        const bool rolledBack = save();
+        itemCooldowns_.remove(cooldownKey);
+        emit stateChanged();
+        return {
+            false, 409, rolledBack ? queueError : QStringLiteral("persistence_rollback_failed"), {}
+        };
+    }
+
+    if (userRateLimitMs > 0) {
+        userCooldowns_.insert(senderKey, now + userRateLimitMs);
+        if (userCooldowns_.size() > kMaximumItemCooldowns) {
+            auto oldest = userCooldowns_.begin();
+            for (auto it = userCooldowns_.begin(); it != userCooldowns_.end(); ++it) {
+                if (it.value() < oldest.value()) {
+                    oldest = it;
+                }
+            }
+            userCooldowns_.erase(oldest);
+        }
+    }
+    emit stateChanged();
+    const QString crossPlatformTag =
+        sender.value("platform").toString() != target.value("platform").toString()
+            ? QStringLiteral(" [%1->%2]")
+                  .arg(sender.value("platform").toString().toUpper(),
+                       target.value("platform").toString().toUpper())
+            : QString();
+    const QString message = QStringLiteral(
+        "%1 @%2 melempar %3 ke @%4%5! (-%6 poin)")
+        .arg(selectedItem.value("icon").toString())
+        .arg(sender.value("username").toString())
+        .arg(selectedItem.value("name").toString())
+        .arg(target.value("username").toString())
+        .arg(crossPlatformTag)
+        .arg(pointsSpent);
+    return {
+        true, 200, {},
+        {
+            {"event", event},
+            {"message", message},
+            {"pointsSpent", pointsSpent},
+            {"balanceAfter", senderBalanceAfter}
+        }
+    };
+}
+
+void ThrowablesEngine::cancelPaidThrow(const QString &reservationId)
+{
+    if (!pendingPaidThrows_.contains(reservationId)) {
+        return;
+    }
+    releasePaidThrowReservation(reservationId);
+    emit stateChanged();
+}
+
+void ThrowablesEngine::releasePaidThrowReservation(const QString &reservationId)
+{
+    const QVariantMap reservation = pendingPaidThrows_.take(reservationId);
+    if (reservation.isEmpty()) {
+        return;
+    }
+    const QString cooldownKey = reservation.value("cooldownKey").toString();
+    const QString senderKey = reservation.value("senderKey").toString();
+    const QString transactionId = reservation.value("transactionId").toString();
+    if (pendingPaidThrowCooldowns_.value(cooldownKey) == reservationId) {
+        pendingPaidThrowCooldowns_.remove(cooldownKey);
+    }
+    if (pendingPaidThrowUsers_.value(senderKey) == reservationId) {
+        pendingPaidThrowUsers_.remove(senderKey);
+    }
+    if (pendingPaidThrowEvents_.value(transactionId) == reservationId) {
+        pendingPaidThrowEvents_.remove(transactionId);
+    }
 }
 
 ThrowablesResult ThrowablesEngine::triggerTestThrow(const QVariantMap &input)

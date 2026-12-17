@@ -77,6 +77,13 @@ private:
         const QJsonObject &body,
         const QUrlQuery &query,
         ResponseHandler handler);
+    void sendPointsTransaction(
+        const QJsonObject &body,
+        PointOperationCallback callback,
+        int attempt);
+    void finishPointsTransaction(
+        const Response &response,
+        PointOperationCallback callback);
     void refreshSession(RefreshHandler handler);
     void finishRefresh(bool success, const Response &response);
     void storeSession(const QJsonObject &session);
