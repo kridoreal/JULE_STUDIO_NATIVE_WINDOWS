@@ -174,9 +174,11 @@ void LocalCompatibilityServer::close()
     }
     sockets.unite(eventStreams_);
     sockets.unite(chatEventStreams_);
+    sockets.unite(mediaShareEventStreams_);
     requestBuffers_.clear();
     eventStreams_.clear();
     chatEventStreams_.clear();
+    mediaShareEventStreams_.clear();
     for (QTcpSocket *socket : sockets) {
         socket->disconnect(this);
         socket->abort();
@@ -249,11 +251,15 @@ void LocalCompatibilityServer::setMediaShareEngine(
     if (mediaShareEngine_) {
         disconnect(mediaShareEngine_, &games::MediaShareEngine::stateChanged,
                    this, &LocalCompatibilityServer::publishOverlayState);
+        disconnect(mediaShareEngine_, &games::MediaShareEngine::stateChanged,
+                   this, &LocalCompatibilityServer::publishMediaShareState);
     }
     mediaShareEngine_ = mediaShareEngine;
     if (mediaShareEngine_) {
         connect(mediaShareEngine_, &games::MediaShareEngine::stateChanged,
                 this, &LocalCompatibilityServer::publishOverlayState);
+        connect(mediaShareEngine_, &games::MediaShareEngine::stateChanged,
+                this, &LocalCompatibilityServer::publishMediaShareState);
     }
 }
 
@@ -278,6 +284,7 @@ void LocalCompatibilityServer::acceptConnections()
             requestBuffers_.remove(socket);
             eventStreams_.remove(socket);
             chatEventStreams_.remove(socket);
+            mediaShareEventStreams_.remove(socket);
             socket->deleteLater();
         });
     }
@@ -287,7 +294,8 @@ void LocalCompatibilityServer::receiveRequest(QTcpSocket *socket)
 {
     if (!requestBuffers_.contains(socket) ||
         eventStreams_.contains(socket) ||
-        chatEventStreams_.contains(socket)) {
+        chatEventStreams_.contains(socket) ||
+        mediaShareEventStreams_.contains(socket)) {
         return;
     }
 
@@ -558,7 +566,54 @@ void LocalCompatibilityServer::dispatch(
             reject(socket, 503, "mediashare_unavailable");
             return;
         }
+        if (path == "/api/mediashare/stream") {
+            if (headOnly) {
+                respondJson(socket, 405, {
+                    {"success", false},
+                    {"reason", "method_not_allowed"}
+                });
+                return;
+            }
+            openMediaShareEventStream(socket);
+            return;
+        }
         respondJson(socket, 200, mediaShareEngine_->publicState(), headOnly);
+        return;
+    }
+    if (path == "/api/mediashare/history") {
+        if (!mediaShareEngine_) {
+            reject(socket, 503, "mediashare_unavailable");
+            return;
+        }
+        const QUrlQuery query(url);
+        const QString limitValue = query.queryItemValue("limit");
+        const QString offsetValue = query.queryItemValue("offset");
+        bool validLimit = limitValue.isEmpty();
+        bool validOffset = offsetValue.isEmpty();
+        const int limit = limitValue.isEmpty() ? 50 : limitValue.toInt(&validLimit);
+        const int offset = offsetValue.isEmpty() ? 0 : offsetValue.toInt(&validOffset);
+        if (!validLimit || !validOffset || limit < 1 || limit > 100 ||
+            offset < 0 || offset > 10000) {
+            reject(socket, 400, "invalid_mediashare_history_pagination");
+            return;
+        }
+        const QVariantList history =
+            mediaShareEngine_->publicState().value("history").toList();
+        const int historySize = static_cast<int>(history.size());
+        const int start = std::min(offset, historySize);
+        const int count = std::min(limit, historySize - start);
+        QVariantList page;
+        page.reserve(count);
+        for (int index = start; index < start + count; ++index) {
+            page.push_back(history.at(index));
+        }
+        respondJson(socket, 200, {
+            {"success", true},
+            {"count", history.size()},
+            {"limit", limit},
+            {"offset", offset},
+            {"history", page}
+        }, headOnly);
         return;
     }
     if (path == "/api/chat/recent" || path == "/overlay/chat/recent") {
@@ -1841,9 +1896,29 @@ void LocalCompatibilityServer::publishChatEvent(
     }
 }
 
+void LocalCompatibilityServer::publishMediaShareState()
+{
+    if (!mediaShareEngine_) {
+        return;
+    }
+    const auto clients = mediaShareEventStreams_.values();
+    for (QTcpSocket *socket : clients) {
+        if (!socket || socket->state() != QAbstractSocket::ConnectedState) {
+            mediaShareEventStreams_.remove(socket);
+            continue;
+        }
+        if (socket->bytesToWrite() > kMaximumQueuedSseBytes) {
+            socket->disconnectFromHost();
+            continue;
+        }
+        sendSse(socket, "mediashare-state", mediaShareEngine_->publicState());
+    }
+}
+
 void LocalCompatibilityServer::openChatEventStream(QTcpSocket *socket)
 {
-    if (chatEventStreams_.size() >= kMaximumEventStreams) {
+    if (eventStreams_.size() + chatEventStreams_.size() +
+            mediaShareEventStreams_.size() >= kMaximumEventStreams) {
         respondJson(socket, 503, {
             {"success", false},
             {"reason", "too_many_chat_event_streams"}
@@ -1866,6 +1941,33 @@ void LocalCompatibilityServer::openChatEventStream(QTcpSocket *socket)
         "X-Content-Type-Options: nosniff\r\n\r\n");
     socket->flush();
     sendSse(socket, "init", initialPayload);
+}
+
+void LocalCompatibilityServer::openMediaShareEventStream(QTcpSocket *socket)
+{
+    if (!mediaShareEngine_) {
+        reject(socket, 503, "mediashare_unavailable");
+        return;
+    }
+    if (eventStreams_.size() + chatEventStreams_.size() +
+            mediaShareEventStreams_.size() >= kMaximumEventStreams) {
+        respondJson(socket, 503, {
+            {"success", false},
+            {"reason", "too_many_mediashare_event_streams"}
+        });
+        return;
+    }
+
+    mediaShareEventStreams_.insert(socket);
+    socket->write(
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/event-stream; charset=utf-8\r\n"
+        "Cache-Control: no-cache, no-transform\r\n"
+        "Connection: keep-alive\r\n"
+        "X-Accel-Buffering: no\r\n"
+        "X-Content-Type-Options: nosniff\r\n\r\n");
+    socket->flush();
+    sendSse(socket, "mediashare-init", mediaShareEngine_->publicState());
 }
 
 void LocalCompatibilityServer::serveConfig(
@@ -2146,7 +2248,8 @@ void LocalCompatibilityServer::openEventStream(QTcpSocket *socket, const QUrl &u
         });
         return;
     }
-    if (eventStreams_.size() >= kMaximumEventStreams) {
+    if (eventStreams_.size() + chatEventStreams_.size() +
+            mediaShareEventStreams_.size() >= kMaximumEventStreams) {
         respondJson(socket, 503, {
             {"success", false},
             {"reason", "too_many_event_streams"}
@@ -2249,6 +2352,7 @@ void LocalCompatibilityServer::sendHeartbeat()
 {
     QSet<QTcpSocket *> activeStreams = eventStreams_;
     activeStreams.unite(chatEventStreams_);
+    activeStreams.unite(mediaShareEventStreams_);
     const auto clients = activeStreams.values();
     for (QTcpSocket *socket : clients) {
         if (socket && socket->state() == QAbstractSocket::ConnectedState) {
@@ -2256,6 +2360,7 @@ void LocalCompatibilityServer::sendHeartbeat()
         } else {
             eventStreams_.remove(socket);
             chatEventStreams_.remove(socket);
+            mediaShareEventStreams_.remove(socket);
         }
     }
 }

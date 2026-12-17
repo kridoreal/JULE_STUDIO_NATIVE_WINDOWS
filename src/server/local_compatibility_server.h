@@ -80,6 +80,8 @@ private:
     void serveMediaShareSubmit(QTcpSocket *socket, const QByteArray &body);
     void serveMediaShareControl(QTcpSocket *socket, const QString &action);
     void serveMediaShareRemove(QTcpSocket *socket, const QString &id);
+    void openMediaShareEventStream(QTcpSocket *socket);
+    void publishMediaShareState();
     void openChatEventStream(QTcpSocket *socket);
     QVariantList recentChatMessages(int limit) const;
     void publishChatEvent(const QByteArray &eventName, const QVariantMap &payload);
@@ -117,6 +119,7 @@ private:
     QHash<QTcpSocket *, QByteArray> requestBuffers_;
     QSet<QTcpSocket *> eventStreams_;
     QSet<QTcpSocket *> chatEventStreams_;
+    QSet<QTcpSocket *> mediaShareEventStreams_;
     QVector<QVariantMap> chatMessages_;
     quint64 eventSequence_ = 0;
     QString errorString_;

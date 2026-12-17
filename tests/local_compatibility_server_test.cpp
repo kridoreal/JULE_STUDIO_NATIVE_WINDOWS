@@ -104,6 +104,7 @@ private slots:
     void quizConsumesSimulatedChatAndPublishesOverlayState();
     void votesFromChatAndPublishesResultsToOverlays();
     void streamsOverlayStateOverSse();
+    void streamsMediaShareStateOverSse();
     void servesPersistentLabirinStats();
     void servesSafeLocalConfiguration();
     void refusesCredentialsWithoutPartialSettingsUpdates();
@@ -259,6 +260,20 @@ void LocalCompatibilityServerTest::servesMediaShareQueueActions()
     QCOMPARE(QJsonDocument::fromJson(responseBody(next)).object()
         .value("state").toObject().value("playbackStatus").toString(),
         QString("playing"));
+    const QByteArray skipped = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/mediashare/control/skip",
+            "{}"));
+    QVERIFY(skipped.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray history = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/mediashare/history?limit=1"));
+    QVERIFY(history.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(history)).object()
+        .value("history").toArray().size(), 1);
 
     const QByteArray invalid = sendRequest(
         server.port(),
@@ -653,6 +668,40 @@ void LocalCompatibilityServerTest::streamsOverlayStateOverSse()
 
     QVERIFY(engine.start("SSE test").success);
     QTRY_VERIFY_WITH_TIMEOUT(events.contains("event: monitor.overlay"), 2000);
+    client.abort();
+}
+
+void LocalCompatibilityServerTest::streamsMediaShareStateOverSse()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::games::MediaShareEngine mediaShareEngine(
+        directory.filePath("media-share.json"));
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    server.setMediaShareEngine(&mediaShareEngine);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    QTcpSocket client;
+    QByteArray events;
+    connect(&client, &QTcpSocket::readyRead, &client, [&] {
+        events += client.readAll();
+    });
+    client.connectToHost(QHostAddress::LocalHost, server.port());
+    QTRY_COMPARE_WITH_TIMEOUT(client.state(), QAbstractSocket::ConnectedState, 2000);
+
+    const QByteArray request = requestFor(
+        server.port(), "GET", "/api/mediashare/stream");
+    QCOMPARE(client.write(request), qint64(request.size()));
+    QTRY_VERIFY_WITH_TIMEOUT(events.contains("event: mediashare-init"), 2000);
+
+    QVERIFY(mediaShareEngine.submit(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "viewer",
+        {},
+        15).success);
+    QTRY_VERIFY_WITH_TIMEOUT(events.contains("event: mediashare-state"), 2000);
+    QVERIFY(events.contains("\"username\":\"viewer\""));
     client.abort();
 }
 
