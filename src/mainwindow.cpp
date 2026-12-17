@@ -602,6 +602,10 @@ QWidget *MainWindow::createThrowablesPage()
     editorColumn->addWidget(throwablesSettingsEditor_);
     auto *saveSettings = new QPushButton(tr("Simpan pengaturan"), page);
     editorColumn->addWidget(saveSettings, 0, Qt::AlignLeft);
+    editorColumn->addWidget(new QLabel(tr("Pemain sesi (simulasi)"), page));
+    throwablesActivePlayers_ = new QListWidget(page);
+    throwablesActivePlayers_->setMaximumHeight(75);
+    editorColumn->addWidget(throwablesActivePlayers_);
     editorColumn->addWidget(new QLabel(tr("Posisi pemain custom (JSON)"), page));
     throwablesPositions_ = new QListWidget(page);
     throwablesPositions_->setMaximumHeight(90);
@@ -1216,7 +1220,8 @@ void MainWindow::refreshThrowablesPage()
 {
     if (!throwablesStatus_ || !throwablesItems_ ||
         !throwablesEditor_ || !throwablesSettingsEditor_ ||
-        !throwablesPositionEditor_ || !throwablesPositions_ || !throwablesHistory_) {
+        !throwablesPositionEditor_ || !throwablesPositions_ ||
+        !throwablesActivePlayers_ || !throwablesHistory_) {
         return;
     }
     const QString selectedId = throwablesItems_->currentItem()
@@ -1274,6 +1279,15 @@ void MainWindow::refreshThrowablesPage()
                 {"platform", "tiktok"}, {"platformUserId", ""},
                 {"xPct", 20}, {"yPct", 30}
             }).toJson(QJsonDocument::Indented)));
+    }
+    throwablesActivePlayers_->clear();
+    for (const QVariant &entry : throwablesEngine_.activePlayers()) {
+        const QVariantMap player = entry.toMap();
+        const QString label = QStringLiteral("%1 · @%2 · %3")
+            .arg(player.value("platform").toString().toUpper(),
+                 player.value("username").toString(),
+                 player.value("platformUserId").toString());
+        new QListWidgetItem(label, throwablesActivePlayers_);
     }
     QStringList historyRows;
     const QVariantList history = throwablesEngine_.historyEntries(50);

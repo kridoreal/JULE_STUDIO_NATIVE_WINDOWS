@@ -132,6 +132,7 @@ private:
     QPlainTextEdit *throwablesHistory_ = nullptr;
     QListWidget *throwablesItems_ = nullptr;
     QListWidget *throwablesPositions_ = nullptr;
+    QListWidget *throwablesActivePlayers_ = nullptr;
     QPlainTextEdit *quizQuestions_ = nullptr;
     QPlainTextEdit *quizPreview_ = nullptr;
     QLineEdit *labirinUsername_ = nullptr;
