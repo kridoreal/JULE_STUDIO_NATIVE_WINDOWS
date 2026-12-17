@@ -878,12 +878,6 @@ void LocalCompatibilityServer::serveSiapaAction(
         return;
     }
     const QJsonObject input = document.object();
-    for (const QString &key : input.keys()) {
-        if (key != "action" && key != "initiator" && key != "lobbySeconds") {
-            reject(socket, 400, "unsupported_siapa_field");
-            return;
-        }
-    }
     if (!input.value("action").isString()) {
         reject(socket, 400, "invalid_siapa_action");
         return;
@@ -891,6 +885,15 @@ void LocalCompatibilityServer::serveSiapaAction(
 
     const QString action = input.value("action").toString();
     if (action == "start") {
+        const QStringList allowedKeys = {
+            "action", "initiator", "username", "lobbySeconds", "seconds"
+        };
+        for (const QString &key : input.keys()) {
+            if (!allowedKeys.contains(key)) {
+                reject(socket, 400, "unsupported_siapa_field");
+                return;
+            }
+        }
         if (siapaEngine_->isActive()) {
             reject(socket, 409, "siapa_already_active");
             return;
@@ -902,8 +905,15 @@ void LocalCompatibilityServer::serveSiapaAction(
             reject(socket, 409, "another_game_active");
             return;
         }
-        int lobbySeconds = 60;
-        const QJsonValue seconds = input.value("lobbySeconds");
+        if (!input.value("lobbySeconds").isUndefined() &&
+            !input.value("seconds").isUndefined()) {
+            reject(socket, 400, "duplicate_siapa_lobby_seconds");
+            return;
+        }
+        int lobbySeconds = 20;
+        const QJsonValue seconds = input.value("lobbySeconds").isUndefined()
+            ? input.value("seconds")
+            : input.value("lobbySeconds");
         if (!seconds.isUndefined()) {
             if (!seconds.isDouble() || seconds.toInt(-1) < 10 ||
                 seconds.toInt(-1) > 300) {
@@ -912,28 +922,71 @@ void LocalCompatibilityServer::serveSiapaAction(
             }
             lobbySeconds = seconds.toInt();
         }
-        if (!input.value("initiator").isUndefined() &&
-            !input.value("initiator").isString()) {
+        if ((!input.value("initiator").isUndefined() &&
+             !input.value("initiator").isString()) ||
+            (!input.value("username").isUndefined() &&
+             !input.value("username").isString())) {
             reject(socket, 400, "invalid_siapa_initiator");
             return;
         }
+        const QString initiator = input.value("initiator").isUndefined()
+            ? input.value("username").toString(QStringLiteral("Local operator"))
+            : input.value("initiator").toString();
         const games::SiapaResult result = siapaEngine_->startLobby(
-            input.value("initiator").toString(QStringLiteral("Local operator")),
-            lobbySeconds);
+            initiator, lobbySeconds);
         respondJson(socket, 200, {
             {"success", result.success},
             {"message", result.message}
         });
         return;
     }
+    if (action == "join") {
+        if (input.size() != 2 || !input.value("username").isString() ||
+            input.value("username").toString().trimmed().isEmpty()) {
+            reject(socket, 400, "username_required");
+            return;
+        }
+        const games::SiapaResult result =
+            siapaEngine_->join(input.value("username").toString());
+        respondJson(socket, 200, {
+            {"success", result.success},
+            {"message", result.message}
+        });
+        return;
+    }
+    if (action == "input") {
+        const QJsonValue choice = input.value("choice");
+        if (input.size() != 3 || !input.value("username").isString() ||
+            input.value("username").toString().trimmed().isEmpty() ||
+            (!choice.isString() && !choice.isDouble())) {
+            reject(socket, 400, "username_and_choice_required");
+            return;
+        }
+        const QString choiceText = choice.isString()
+            ? choice.toString()
+            : QString::number(choice.toInt(-1));
+        const bool accepted = siapaEngine_->handlePlayerInput(
+            input.value("username").toString(), choiceText);
+        respondJson(socket, 200, {
+            {"success", accepted}
+        });
+        return;
+    }
     if (action == "stop" || action == "reset") {
-        if (!input.value("initiator").isUndefined() ||
-            !input.value("lobbySeconds").isUndefined()) {
+        const QStringList allowedKeys = {"action", "username"};
+        for (const QString &key : input.keys()) {
+            if (!allowedKeys.contains(key)) {
+                reject(socket, 400, "unsupported_siapa_field");
+                return;
+            }
+        }
+        if (!input.value("username").isUndefined() &&
+            !input.value("username").isString()) {
             reject(socket, 400, "unsupported_siapa_field");
             return;
         }
         const games::SiapaResult result = action == "stop"
-            ? siapaEngine_->stop()
+            ? siapaEngine_->stop(input.value("username").toString())
             : siapaEngine_->reset();
         if (!result.success) {
             reject(socket, 409, "siapa_not_active");

@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaObject>
 #include <QTemporaryDir>
 #include <QTcpSocket>
 #include <QUuid>
@@ -446,6 +447,34 @@ void LocalCompatibilityServerTest::startsSiapaAndRoutesSimulatedPlayerCommands()
             R"({"action":"start","questions":[{"clue":"Fruit","answer":"apple"}]})"));
     QVERIFY(blockedQuiz.startsWith("HTTP/1.1 409 Conflict"));
 
+    const QByteArray directJoin = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/siapa/action",
+            R"({"action":"join","username":"viewer-two"})"));
+    QVERIFY(directJoin.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(QJsonDocument::fromJson(responseBody(directJoin))
+        .object().value("success").toBool());
+    QCOMPARE(siapaEngine.publicState().value("players").toInt(), 2);
+
+    for (int tick = 0; tick < 40; ++tick) {
+        QVERIFY(QMetaObject::invokeMethod(
+            &siapaEngine, "tick", Qt::DirectConnection));
+    }
+    QCOMPARE(siapaEngine.status(), QString("running"));
+    const QByteArray directInput = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/siapa/action",
+            R"({"action":"input","username":"viewer-one","choice":1})"));
+    QVERIFY(directInput.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(QJsonDocument::fromJson(responseBody(directInput))
+        .object().value("success").toBool());
+
     const QByteArray stopped = sendRequest(
         server.port(),
         requestFor(
@@ -454,6 +483,25 @@ void LocalCompatibilityServerTest::startsSiapaAndRoutesSimulatedPlayerCommands()
             "/api/siapa/action",
             R"({"action":"stop"})"));
     QVERIFY(stopped.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(siapaEngine.status(), QString("idle"));
+
+    const QByteArray sourceContractStart = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/siapa/action",
+            R"({"action":"start","username":"source-contract","seconds":10})"));
+    QVERIFY(sourceContractStart.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(siapaEngine.status(), QString("lobby"));
+    const QByteArray sourceContractStop = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/siapa/action",
+            R"({"action":"stop","username":"source-contract"})"));
+    QVERIFY(sourceContractStop.startsWith("HTTP/1.1 200 OK"));
     QCOMPARE(siapaEngine.status(), QString("idle"));
 }
 
