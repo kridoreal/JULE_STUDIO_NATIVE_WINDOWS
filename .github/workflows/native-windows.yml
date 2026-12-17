@@ -87,6 +87,11 @@ jobs:
             if (Test-Path media-share-test-output.txt) {
               Get-Content media-share-test-output.txt
             }
+            & build\Release\ThrowablesEngineTests.exe -v2 -o throwables-test-output.txt,txt
+            Write-Host "ThrowablesEngineTests exit code: $LASTEXITCODE"
+            if (Test-Path throwables-test-output.txt) {
+              Get-Content throwables-test-output.txt
+            }
             exit 1
           }
 

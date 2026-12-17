@@ -1,5 +1,7 @@
 #include "games/throwables/throwables_engine.h"
 
+#include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
 #include <QTemporaryDir>
@@ -15,6 +17,7 @@ private slots:
     void settingsChangesPersistAndRejectInvalidValues();
     void emptyCatalogReseedsDefaultsAndPreservesSettings();
     void testThrowDispatchesOverlayCompatibleEvent();
+    void testThrowQueueHonorsCapacityAndConcurrency();
     void malformedStoreIsPreservedAndBlocksMutation();
 };
 
@@ -159,6 +162,43 @@ void ThrowablesEngineTest::testThrowDispatchesOverlayCompatibleEvent()
     const auto invalid = engine.triggerTestThrow({{"itemId", "missing"}});
     QVERIFY(!invalid.success);
     QCOMPARE(dispatched.size(), 1);
+}
+
+void ThrowablesEngineTest::testThrowQueueHonorsCapacityAndConcurrency()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::games::ThrowablesEngine engine(directory.filePath("throwables.json"));
+    QVERIFY(engine.saveSettings({{"maxQueueSize", 5}, {"maxConcurrent", 1}}).success);
+    QVERIFY(engine.updateItem("bom", {{"durationMs", 600}}).success);
+
+    for (int index = 0; index < 11; ++index) {
+        const auto result = engine.triggerTestThrow({{"senderName", QString::number(index)}});
+        QVERIFY2(result.success, qPrintable(result.reason));
+    }
+    const QVariantMap queue = engine.publicState().value("queue").toMap();
+    QCOMPARE(queue.value("activeCount").toInt(), 1);
+    QCOMPARE(queue.value("queuedCount").toInt(), 10);
+    QCOMPARE(queue.value("processedCount").toInt(), 1);
+
+    const auto overflow = engine.triggerTestThrow({{"senderName", "overflow"}});
+    QVERIFY(!overflow.success);
+    QCOMPARE(overflow.reason, QString("queue_full"));
+    QCOMPARE(engine.publicState().value("queue").toMap()
+        .value("droppedCount").toInt(), 1);
+
+    QElapsedTimer timer;
+    timer.start();
+    while (engine.publicState().value("queue").toMap()
+               .value("processedCount").toInt() < 2 &&
+           timer.elapsed() < 2000) {
+        QCoreApplication::processEvents();
+        QTest::qWait(5);
+    }
+    const QVariantMap advancedQueue = engine.publicState().value("queue").toMap();
+    QCOMPARE(advancedQueue.value("processedCount").toInt(), 2);
+    QCOMPARE(advancedQueue.value("activeCount").toInt(), 1);
+    QCOMPARE(advancedQueue.value("queuedCount").toInt(), 9);
 }
 
 void ThrowablesEngineTest::malformedStoreIsPreservedAndBlocksMutation()

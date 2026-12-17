@@ -1,9 +1,12 @@
 #pragma once
 
 #include <QObject>
+#include <QHash>
+#include <QTimer>
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QVector>
 
 namespace jule::games {
 
@@ -41,6 +44,10 @@ signals:
     void persistenceError(const QString &message);
 
 private:
+    QVariantMap queueStatus() const;
+    bool enqueueEvent(const QVariantMap &event, int priority, QString &reason);
+    void pumpQueue();
+    void completeEvent(const QString &eventId);
     bool load();
     bool save();
     QVariantMap validateItem(const QVariantMap &input, const QVariantMap *existing,
@@ -50,8 +57,12 @@ private:
     QString filePath_;
     QVariantList items_;
     QVariantMap settings_;
+    QVector<QVariantMap> queue_;
+    QHash<QString, QVariantMap> activeEvents_;
+    QHash<QString, QTimer *> activeTimers_;
     QString storageError_;
     quint64 processedCount_ = 0;
+    quint64 droppedCount_ = 0;
 };
 
 } // namespace jule::games

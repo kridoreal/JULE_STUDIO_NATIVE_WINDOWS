@@ -70,6 +70,15 @@ QVariantMap defaultItem(const QString &id, const QString &name, const QString &i
     };
 }
 
+QString slugifyId(QString raw)
+{
+    raw = raw.trimmed().toLower();
+    raw.replace(QRegularExpression("[^a-z0-9_-]+"), "-");
+    while (raw.startsWith('-')) raw.remove(0, 1);
+    while (raw.endsWith('-')) raw.chop(1);
+    return raw.left(32);
+}
+
 QVariantList defaultItems()
 {
     return {
@@ -123,13 +132,7 @@ QVariantMap ThrowablesEngine::publicState() const
         {"success", true},
         {"settings", settings_},
         {"items", listItems()},
-        {"queue", QVariantMap{
-            {"maxQueueSize", settings_.value("maxQueueSize")},
-            {"maxConcurrent", settings_.value("maxConcurrent")},
-            {"queuedCount", 0}, {"activeCount", 0},
-            {"processedCount", static_cast<qint64>(processedCount_)},
-            {"droppedCount", 0}
-        }},
+        {"queue", queueStatus()},
         {"storageAvailable", storageError_.isEmpty()},
         {"storageError", storageError_},
         {"recentDispatches", QVariantList{}},
@@ -172,16 +175,92 @@ QString ThrowablesEngine::storageError() const
     return storageError_;
 }
 
+QVariantMap ThrowablesEngine::queueStatus() const
+{
+    return {
+        {"maxQueueSize", settings_.value("maxQueueSize")},
+        {"maxConcurrent", settings_.value("maxConcurrent")},
+        {"queuedCount", queue_.size()},
+        {"activeCount", activeEvents_.size()},
+        {"processedCount", static_cast<qint64>(processedCount_)},
+        {"droppedCount", static_cast<qint64>(droppedCount_)}
+    };
+}
+
+bool ThrowablesEngine::enqueueEvent(
+    const QVariantMap &event, int priority, QString &reason)
+{
+    const QString eventId = event.value("id").toString();
+    if (eventId.isEmpty()) {
+        reason = "invalid_payload";
+        return false;
+    }
+    const int maximum = settings_.value("maxQueueSize").toInt();
+    const int capacity = maximum + (priority > 0 ? 5 : 0);
+    if (queue_.size() >= capacity) {
+        ++droppedCount_;
+        reason = "queue_full";
+        emit stateChanged();
+        return false;
+    }
+
+    const QVariantMap entry = {
+        {"payload", event},
+        {"priority", priority},
+        {"enqueuedAt", QDateTime::currentMSecsSinceEpoch()}
+    };
+    if (priority > 0) {
+        auto position = std::find_if(queue_.begin(), queue_.end(), [priority](const QVariantMap &item) {
+            return item.value("priority").toInt() < priority;
+        });
+        queue_.insert(position - queue_.begin(), entry);
+    } else {
+        queue_.push_back(entry);
+    }
+    reason.clear();
+    pumpQueue();
+    return true;
+}
+
+void ThrowablesEngine::pumpQueue()
+{
+    const int maximumConcurrent = settings_.value("maxConcurrent").toInt();
+    while (activeEvents_.size() < maximumConcurrent && !queue_.isEmpty()) {
+        const QVariantMap entry = queue_.takeFirst();
+        const QVariantMap event = entry.value("payload").toMap();
+        const QString eventId = event.value("id").toString();
+        const int duration = std::clamp(
+            event.value("item").toMap().value("durationMs").toInt(), 600, 15000);
+        auto *timer = new QTimer(this);
+        timer->setSingleShot(true);
+        connect(timer, &QTimer::timeout, this, [this, eventId] {
+            completeEvent(eventId);
+        });
+        activeEvents_.insert(eventId, event);
+        activeTimers_.insert(eventId, timer);
+        ++processedCount_;
+        timer->start(duration + 350);
+        emit eventDispatched(event);
+    }
+}
+
+void ThrowablesEngine::completeEvent(const QString &eventId)
+{
+    QTimer *timer = activeTimers_.take(eventId);
+    activeEvents_.remove(eventId);
+    if (timer) {
+        timer->deleteLater();
+    }
+    pumpQueue();
+    emit stateChanged();
+}
+
 QVariantMap ThrowablesEngine::validateItem(
     const QVariantMap &input, const QVariantMap *existing, QString &reason) const
 {
-    QString id = existing ? existing->value("id").toString()
-                          : input.value("id", input.value("name")).toString()
-                                .trimmed().toLower();
-    id.replace(QRegularExpression("[^a-z0-9_-]+"), "-");
-    while (id.startsWith('-')) id.remove(0, 1);
-    while (id.endsWith('-')) id.chop(1);
-    id = id.left(32);
+    const QString id = existing
+        ? existing->value("id").toString()
+        : slugifyId(input.value("id", input.value("name")).toString());
     if (id.size() < 2) {
         reason = "invalid_item_id";
         return {};
@@ -463,9 +542,10 @@ ThrowablesResult ThrowablesEngine::createItem(const QVariantMap &input)
 
 ThrowablesResult ThrowablesEngine::updateItem(const QString &id, const QVariantMap &input)
 {
+    const QString cleanId = slugifyId(id);
     for (qsizetype index = 0; index < items_.size(); ++index) {
         const QVariantMap existing = items_.at(index).toMap();
-        if (existing.value("id").toString() != id) continue;
+        if (existing.value("id").toString() != cleanId) continue;
         QString reason;
         const QVariantMap item = validateItem(input, &existing, reason);
         if (item.isEmpty()) return {false, 400, reason, {}};
@@ -481,15 +561,16 @@ ThrowablesResult ThrowablesEngine::updateItem(const QString &id, const QVariantM
 
 ThrowablesResult ThrowablesEngine::deleteItem(const QString &id)
 {
+    const QString cleanId = slugifyId(id);
     for (qsizetype index = 0; index < items_.size(); ++index) {
         const QVariantMap item = items_.at(index).toMap();
-        if (item.value("id").toString() != id) continue;
+        if (item.value("id").toString() != cleanId) continue;
         items_.removeAt(index);
         if (!persistMutation()) {
             items_.insert(index, item);
             return {false, 500, "persistence_failed", {}};
         }
-        return {true, 200, {}, {{"id", id}}};
+        return {true, 200, {}, {{"id", cleanId}}};
     }
     return {false, 404, "item_not_found", {}};
 }
@@ -567,6 +648,7 @@ ThrowablesResult ThrowablesEngine::saveSettings(const QVariantMap &patch)
         settings_ = previous;
         return {false, 500, "persistence_failed", {}};
     }
+    pumpQueue();
     emit stateChanged();
     emit settingsChanged(settings_);
     return {true, 200, {}, {{"settings", settings_}}};
@@ -658,8 +740,10 @@ ThrowablesResult ThrowablesEngine::triggerTestThrow(const QVariantMap &input)
         {"createdAt", QDateTime::fromMSecsSinceEpoch(now, Qt::UTC).toString(Qt::ISODateWithMs)},
         {"timestamp", now}
     };
-    ++processedCount_;
-    emit eventDispatched(event);
+    QString queueError;
+    if (!enqueueEvent(event, 2, queueError)) {
+        return {false, 409, queueError, {}};
+    }
     emit stateChanged();
     const QString message = QStringLiteral("%1 @%2 melempar %3 ke @%4 (tes overlay).")
         .arg(selectedItem.value("icon").toString(), senderName,
