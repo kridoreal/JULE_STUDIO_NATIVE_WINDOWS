@@ -87,6 +87,7 @@ private:
     void openThrowablesEventStream(QTcpSocket *socket);
     void publishThrowablesState();
     void publishThrowablesSettings(const QVariantMap &settings);
+    void publishThrowablesEvent(const QVariantMap &event);
     void openChatEventStream(QTcpSocket *socket);
     QVariantList recentChatMessages(int limit) const;
     void publishChatEvent(const QByteArray &eventName, const QVariantMap &payload);

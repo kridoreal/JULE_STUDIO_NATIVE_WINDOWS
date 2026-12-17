@@ -364,6 +364,23 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
         streamData += eventStream.readAll();
     }
     QVERIFY(streamData.contains("event: throwable-settings"));
+    const QByteArray testThrow = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/throwables/test",
+                   R"({"itemId":"sandal","senderName":"viewer","targetName":"host"})"));
+    QVERIFY(testThrow.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject testPayload = QJsonDocument::fromJson(
+        responseBody(testThrow)).object();
+    QCOMPARE(testPayload.value("event").toObject()
+        .value("isTest").toBool(), true);
+    streamTimer.restart();
+    while (!streamData.contains("event: throwable\n") &&
+           streamTimer.elapsed() < 2000) {
+        QCoreApplication::processEvents();
+        QTest::qWait(1);
+        streamData += eventStream.readAll();
+    }
+    QVERIFY(streamData.contains("event: throwable\n"));
     eventStream.disconnectFromHost();
 
     const QByteArray removed = sendRequest(

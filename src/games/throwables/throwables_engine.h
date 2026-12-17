@@ -32,10 +32,12 @@ public:
     ThrowablesResult deleteItem(const QString &id);
     ThrowablesResult resetItems();
     ThrowablesResult saveSettings(const QVariantMap &patch);
+    ThrowablesResult triggerTestThrow(const QVariantMap &input);
 
 signals:
     void stateChanged();
     void settingsChanged(const QVariantMap &settings);
+    void eventDispatched(const QVariantMap &event);
     void persistenceError(const QString &message);
 
 private:
@@ -49,6 +51,7 @@ private:
     QVariantList items_;
     QVariantMap settings_;
     QString storageError_;
+    quint64 processedCount_ = 0;
 };
 
 } // namespace jule::games

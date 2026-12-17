@@ -1,5 +1,6 @@
 #include "games/throwables/throwables_engine.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -11,6 +12,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QStringList>
+#include <QUuid>
 #include <QtMath>
 
 #include <algorithm>
@@ -125,7 +127,8 @@ QVariantMap ThrowablesEngine::publicState() const
             {"maxQueueSize", settings_.value("maxQueueSize")},
             {"maxConcurrent", settings_.value("maxConcurrent")},
             {"queuedCount", 0}, {"activeCount", 0},
-            {"processedCount", 0}, {"droppedCount", 0}
+            {"processedCount", static_cast<qint64>(processedCount_)},
+            {"droppedCount", 0}
         }},
         {"storageAvailable", storageError_.isEmpty()},
         {"storageError", storageError_},
@@ -567,6 +570,101 @@ ThrowablesResult ThrowablesEngine::saveSettings(const QVariantMap &patch)
     emit stateChanged();
     emit settingsChanged(settings_);
     return {true, 200, {}, {{"settings", settings_}}};
+}
+
+ThrowablesResult ThrowablesEngine::triggerTestThrow(const QVariantMap &input)
+{
+    const QString itemId = input.value("itemId", "bom").toString().trimmed();
+    QVariantMap selectedItem;
+    for (const QVariant &entry : items_) {
+        const QVariantMap candidate = entry.toMap();
+        if (candidate.value("id").toString() == itemId) {
+            selectedItem = candidate;
+            break;
+        }
+    }
+    if (selectedItem.isEmpty()) {
+        return {false, 400, "item_not_found", {}};
+    }
+
+    const QString senderPlatform = input.value("senderPlatform", "tiktok")
+                                       .toString().trimmed().toLower();
+    const QString targetPlatform = input.value("targetPlatform", "youtube")
+                                       .toString().trimmed().toLower();
+    const QStringList platforms = {"tiktok", "youtube", "simulasi"};
+    if (!platforms.contains(senderPlatform) || !platforms.contains(targetPlatform)) {
+        return {false, 400, "invalid_platform", {}};
+    }
+
+    const auto cleanName = [](const QString &raw, const QString &fallback) {
+        QString name = raw.trimmed();
+        while (name.startsWith('@')) name.remove(0, 1);
+        name.remove(QRegularExpression("[\\x00-\\x1F\\x7F<>]"));
+        name = name.trimmed().left(40);
+        return name.isEmpty() ? fallback : name;
+    };
+    const QString senderName = cleanName(
+        input.value("senderName", "kakjule_tt").toString(), "kakjule_tt");
+    const QString targetName = cleanName(
+        input.value("targetName", "penonton_yt").toString(), "penonton_yt");
+    const QString eventId = QStringLiteral("thr_%1")
+        .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    const QString senderId = QStringLiteral("test_%1_%2")
+        .arg(senderPlatform, senderName.toLower());
+    const QString targetId = QStringLiteral("test_%1_%2")
+        .arg(targetPlatform, targetName.toLower());
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const QVariantMap event = {
+        {"id", eventId},
+        {"transactionId", eventId},
+        {"isTest", true},
+        {"sender", QVariantMap{
+            {"key", senderPlatform + ":" + senderId},
+            {"platform", senderPlatform},
+            {"platformUserId", senderId},
+            {"username", senderName},
+            {"displayName", senderName},
+            {"avatarUrl", QVariant()}
+        }},
+        {"target", QVariantMap{
+            {"key", targetPlatform + ":" + targetId},
+            {"platform", targetPlatform},
+            {"platformUserId", targetId},
+            {"username", targetName},
+            {"displayName", targetName},
+            {"avatarUrl", QVariant()}
+        }},
+        {"item", QVariantMap{
+            {"id", selectedItem.value("id")},
+            {"name", selectedItem.value("name")},
+            {"icon", selectedItem.value("icon")},
+            {"price", selectedItem.value("price")},
+            {"throwAnimation", selectedItem.value("throwAnimation")},
+            {"impactAnimation", selectedItem.value("impactAnimation")},
+            {"soundEffect", selectedItem.value("soundEffect")},
+            {"durationMs", selectedItem.value("durationMs")}
+        }},
+        {"pointsSpent", 0},
+        {"senderBalanceAfter", QVariant()},
+        {"positions", QVariantMap{}},
+        {"settingsSnapshot", QVariantMap{
+            {"layoutMode", settings_.value("layoutMode")},
+            {"overlayScale", settings_.value("overlayScale")},
+            {"volume", settings_.value("volume")},
+            {"muted", settings_.value("muted")},
+            {"showSenderBadge", settings_.value("showSenderBadge")},
+            {"showTargetBadge", settings_.value("showTargetBadge")}
+        }},
+        {"createdAt", QDateTime::fromMSecsSinceEpoch(now, Qt::UTC).toString(Qt::ISODateWithMs)},
+        {"timestamp", now}
+    };
+    ++processedCount_;
+    emit eventDispatched(event);
+    emit stateChanged();
+    const QString message = QStringLiteral("%1 @%2 melempar %3 ke @%4 (tes overlay).")
+        .arg(selectedItem.value("icon").toString(), senderName,
+             selectedItem.value("name").toString(), targetName);
+    return {true, 200, {}, {{"event", event}, {"message", message}}};
 }
 
 } // namespace jule::games

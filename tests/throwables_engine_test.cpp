@@ -14,6 +14,7 @@ private slots:
     void itemChangesPersistAndValidate();
     void settingsChangesPersistAndRejectInvalidValues();
     void emptyCatalogReseedsDefaultsAndPreservesSettings();
+    void testThrowDispatchesOverlayCompatibleEvent();
     void malformedStoreIsPreservedAndBlocksMutation();
 };
 
@@ -75,12 +76,17 @@ void ThrowablesEngineTest::itemChangesPersistAndValidate()
         });
         QVERIFY(updated.success);
         QCOMPARE(engine.listItems(true).size(), 10);
-        QVERIFY(engine.deleteItem("snowball").success);
     }
 
     jule::games::ThrowablesEngine restored(filePath);
-    QCOMPARE(restored.listItems().size(), 10);
+    QCOMPARE(restored.listItems().size(), 11);
     QCOMPARE(restored.listItems().first().toMap().value("isDefault").toBool(), true);
+    const auto restoredItem = restored.listItems().last().toMap();
+    QCOMPARE(restoredItem.value("id").toString(), QString("snowball"));
+    QCOMPARE(restoredItem.value("name").toString(), QString("Ice Ball"));
+    QCOMPARE(restoredItem.value("enabled").toBool(), false);
+    QVERIFY(restored.deleteItem("snowball").success);
+    QCOMPARE(restored.listItems().size(), 10);
 }
 
 void ThrowablesEngineTest::settingsChangesPersistAndRejectInvalidValues()
@@ -124,6 +130,35 @@ void ThrowablesEngineTest::emptyCatalogReseedsDefaultsAndPreservesSettings()
     jule::games::ThrowablesEngine restored(filePath);
     QCOMPARE(restored.listItems().size(), 10);
     QCOMPARE(restored.settings().value("enabled").toBool(), false);
+}
+
+void ThrowablesEngineTest::testThrowDispatchesOverlayCompatibleEvent()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::games::ThrowablesEngine engine(directory.filePath("throwables.json"));
+    QSignalSpy dispatched(&engine, &jule::games::ThrowablesEngine::eventDispatched);
+    QVERIFY(dispatched.isValid());
+
+    const auto result = engine.triggerTestThrow({
+        {"itemId", "sandal"}, {"senderName", "@sender<1>"},
+        {"targetName", "target"}, {"senderPlatform", "tiktok"},
+        {"targetPlatform", "youtube"}
+    });
+    QVERIFY2(result.success, qPrintable(result.reason));
+    const QVariantMap event = result.value.value("event").toMap();
+    QCOMPARE(event.value("isTest").toBool(), true);
+    QCOMPARE(event.value("item").toMap().value("throwAnimation").toString(),
+             QString("spin-fast"));
+    QCOMPARE(event.value("sender").toMap().value("username").toString(),
+             QString("sender1"));
+    QCOMPARE(dispatched.size(), 1);
+    QCOMPARE(engine.publicState().value("queue").toMap()
+        .value("processedCount").toInt(), 1);
+
+    const auto invalid = engine.triggerTestThrow({{"itemId", "missing"}});
+    QVERIFY(!invalid.success);
+    QCOMPARE(dispatched.size(), 1);
 }
 
 void ThrowablesEngineTest::malformedStoreIsPreservedAndBlocksMutation()

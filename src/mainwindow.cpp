@@ -588,10 +588,12 @@ QWidget *MainWindow::createThrowablesPage()
     auto *saveItem = new QPushButton(tr("Simpan item"), page);
     auto *deleteItem = new QPushButton(tr("Hapus item"), page);
     auto *resetItems = new QPushButton(tr("Pulihkan default"), page);
+    auto *testThrow = new QPushButton(tr("Tes animasi"), page);
     itemActions->addWidget(newItem);
     itemActions->addWidget(saveItem);
     itemActions->addWidget(deleteItem);
     itemActions->addWidget(resetItems);
+    itemActions->addWidget(testThrow);
     editorColumn->addLayout(itemActions);
 
     editorColumn->addWidget(new QLabel(tr("Pengaturan Throwables JSON"), page));
@@ -667,6 +669,16 @@ QWidget *MainWindow::createThrowablesPage()
             result.success ? tr("Katalog default dipulihkan.")
                            : tr("Default gagal dipulihkan: %1").arg(result.reason));
         refreshThrowablesPage();
+    });
+    connect(testThrow, &QPushButton::clicked, this, [this] {
+        const int row = throwablesItems_->currentRow();
+        const QString itemId = row >= 0
+            ? throwablesItems_->item(row)->data(Qt::UserRole).toString()
+            : QStringLiteral("bom");
+        const auto result = throwablesEngine_.triggerTestThrow({{"itemId", itemId}});
+        throwablesStatus_->setText(
+            result.success ? result.value.value("message").toString()
+                           : tr("Tes animasi gagal: %1").arg(result.reason));
     });
     connect(saveSettings, &QPushButton::clicked, this, [this] {
         QJsonParseError error;

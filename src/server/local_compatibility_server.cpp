@@ -271,12 +271,16 @@ void LocalCompatibilityServer::setThrowablesEngine(
     if (throwablesEngine_) {
         disconnect(throwablesEngine_, &games::ThrowablesEngine::stateChanged,
                    this, &LocalCompatibilityServer::publishThrowablesState);
+        disconnect(throwablesEngine_, &games::ThrowablesEngine::eventDispatched,
+                   this, &LocalCompatibilityServer::publishThrowablesEvent);
     }
     QObject::disconnect(throwablesSettingsConnection_);
     throwablesEngine_ = throwablesEngine;
     if (throwablesEngine_) {
         connect(throwablesEngine_, &games::ThrowablesEngine::stateChanged,
                 this, &LocalCompatibilityServer::publishThrowablesState);
+        connect(throwablesEngine_, &games::ThrowablesEngine::eventDispatched,
+                this, &LocalCompatibilityServer::publishThrowablesEvent);
         throwablesSettingsConnection_ =
             connect(throwablesEngine_, &games::ThrowablesEngine::settingsChanged,
                 this, [this](const QVariantMap &settings) {
@@ -549,6 +553,7 @@ void LocalCompatibilityServer::dispatch(
 
     if (request.method == "POST") {
         if (path == "/api/throwables/settings" || path == "/api/throwables/items" ||
+            path == "/api/throwables/test" ||
             path == "/api/throwables/items/reset") {
             if (!throwablesEngine_) {
                 reject(socket, 503, "throwables_unavailable");
@@ -564,6 +569,14 @@ void LocalCompatibilityServer::dispatch(
                 result = throwablesEngine_->saveSettings(document.object().toVariantMap());
             } else if (path == "/api/throwables/items/reset") {
                 result = throwablesEngine_->resetItems();
+            } else if (path == "/api/throwables/test") {
+                const QJsonDocument document = QJsonDocument::fromJson(request.body);
+                if (!request.body.isEmpty() && !document.isObject()) {
+                    reject(socket, 400, "invalid_json_body");
+                    return;
+                }
+                result = throwablesEngine_->triggerTestThrow(
+                    document.isObject() ? document.object().toVariantMap() : QVariantMap{});
             } else {
                 const QJsonDocument document = QJsonDocument::fromJson(request.body);
                 if (!document.isObject()) {
@@ -574,7 +587,8 @@ void LocalCompatibilityServer::dispatch(
             }
             QVariantMap response = {{"success", result.success}};
             if (result.success) {
-                for (const QString &key : QStringList{"item", "items", "settings"}) {
+                for (const QString &key : QStringList{
+                         "item", "items", "settings", "event", "message"}) {
                     if (result.value.contains(key)) response.insert(key, result.value.value(key));
                 }
             } else {
@@ -2087,6 +2101,22 @@ void LocalCompatibilityServer::publishThrowablesSettings(const QVariantMap &sett
             continue;
         }
         sendSse(socket, "throwable-settings", settings);
+    }
+}
+
+void LocalCompatibilityServer::publishThrowablesEvent(const QVariantMap &event)
+{
+    const auto clients = throwablesEventStreams_.values();
+    for (QTcpSocket *socket : clients) {
+        if (!socket || socket->state() != QAbstractSocket::ConnectedState) {
+            throwablesEventStreams_.remove(socket);
+            continue;
+        }
+        if (socket->bytesToWrite() > kMaximumQueuedSseBytes) {
+            socket->disconnectFromHost();
+            continue;
+        }
+        sendSse(socket, "throwable", event);
     }
 }
 
