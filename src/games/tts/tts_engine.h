@@ -33,6 +33,7 @@ public:
 
     TtsOperation start(const QString &theme = {});
     TtsOperation startThemeSession();
+    TtsOperation configureSettings(const QVariantMap &settings);
     TtsOperation finishThemeCollection();
     TtsOperation finishThemeVoting();
     TtsOperation selectTheme(const QString &theme);
@@ -52,6 +53,7 @@ public:
 
     bool isActive() const;
     bool hasVisibleState() const;
+    QVariantMap settings() const;
     QVariantMap publicState() const;
     QVariantMap overlayState() const;
 
@@ -88,6 +90,7 @@ private:
     int round_ = 0;
     int secondsRemaining_ = 0;
     bool roundExpired_ = false;
+    QVariantMap settings_;
     QVariantList answers_;
     QString sharedLetters_;
     QVariantMap grid_;

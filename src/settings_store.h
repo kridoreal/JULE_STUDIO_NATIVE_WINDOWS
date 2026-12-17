@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QVariantMap>
 
 namespace jule {
 
@@ -14,6 +15,7 @@ struct AppSettings
     QString geminiModel = "gemini-3.5-flash-lite";
     QString geminiTtsVoice = "Kore";
     QString voiceSpeed = "normal";
+    QVariantMap ttsSettings;
 };
 
 class SettingsStore final

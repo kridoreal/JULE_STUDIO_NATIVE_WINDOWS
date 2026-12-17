@@ -6,9 +6,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QMetaType>
 #include <QSaveFile>
 #include <QStringList>
 
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -33,6 +35,80 @@ void validateText(const QString &value, int maximumLength, const char *field)
     for (const QChar character : value) {
         if (character.isNull() || character.category() == QChar::Other_Control) {
             fail(QString::fromLatin1(field) + " contains a control character.");
+        }
+    }
+}
+
+bool integerInRange(const QVariant &value, int minimum, int maximum)
+{
+    bool converted = false;
+    const double number = value.toDouble(&converted);
+    return converted && std::isfinite(number) &&
+           std::floor(number) == number &&
+           number >= minimum && number <= maximum;
+}
+
+void validateTtsSettings(const QVariantMap &settings)
+{
+    const QStringList allowedKeys = {
+        "roundSeconds",
+        "collectionSeconds",
+        "votingSeconds",
+        "roundTransitionSeconds",
+        "votingEnabled",
+        "preferredTheme",
+        "rewardRanges"
+    };
+    if (settings.size() > allowedKeys.size()) {
+        fail("TTS settings contain too many fields.");
+    }
+    for (auto it = settings.cbegin(); it != settings.cend(); ++it) {
+        if (!allowedKeys.contains(it.key())) {
+            fail("TTS settings contain an unsupported field.");
+        }
+    }
+
+    const auto validateInteger = [&settings](
+        const QString &key, int minimum, int maximum) {
+        if (settings.contains(key) &&
+            !integerInRange(settings.value(key), minimum, maximum)) {
+            fail("TTS duration is outside the supported range.");
+        }
+    };
+    validateInteger("roundSeconds", 10, 3600);
+    validateInteger("collectionSeconds", 5, 300);
+    validateInteger("votingSeconds", 5, 300);
+    validateInteger("roundTransitionSeconds", 3, 15);
+
+    if (settings.contains("votingEnabled") &&
+        settings.value("votingEnabled").metaType().id() != QMetaType::Bool) {
+        fail("TTS voting setting must be a boolean.");
+    }
+    if (settings.contains("preferredTheme")) {
+        const QVariant theme = settings.value("preferredTheme");
+        if (theme.metaType().id() != QMetaType::QString) {
+            fail("TTS preferred theme must be text.");
+        }
+        validateText(theme.toString(), 128, "TTS preferred theme");
+    }
+    if (!settings.contains("rewardRanges")) return;
+
+    const QVariant rangesValue = settings.value("rewardRanges");
+    if (rangesValue.metaType().id() != QMetaType::QVariantMap) {
+        fail("TTS reward ranges must be an object.");
+    }
+    const QVariantMap ranges = rangesValue.toMap();
+    const QStringList difficulties = {"easy", "medium", "hard"};
+    if (ranges.size() != difficulties.size()) {
+        fail("TTS reward ranges must include easy, medium, and hard.");
+    }
+    for (const QString &difficulty : difficulties) {
+        const QVariantList range = ranges.value(difficulty).toList();
+        if (range.size() != 2 ||
+            !integerInRange(range.value(0), 1, 1000) ||
+            !integerInRange(range.value(1), 1, 1000) ||
+            range.at(1).toInt() < range.at(0).toInt()) {
+            fail("TTS reward range is invalid.");
         }
     }
 }
@@ -74,6 +150,7 @@ void validateSettings(const AppSettings &settings)
         settings.voiceSpeed != "fast") {
         fail("Voice speed is not supported.");
     }
+    validateTtsSettings(settings.ttsSettings);
 }
 
 QString readString(
@@ -179,7 +256,8 @@ AppSettings SettingsStore::load() const
         "aiChatResponsesEnabled",
         "geminiModel",
         "geminiTtsVoice",
-        "voiceSpeed"
+        "voiceSpeed",
+        "ttsSettings"
     });
 
     AppSettings settings;
@@ -193,6 +271,13 @@ AppSettings SettingsStore::load() const
     settings.geminiModel = readString(values, "geminiModel", settings.geminiModel);
     settings.geminiTtsVoice = readString(values, "geminiTtsVoice", settings.geminiTtsVoice);
     settings.voiceSpeed = readString(values, "voiceSpeed", settings.voiceSpeed);
+    if (values.contains("ttsSettings")) {
+        if (!values.value("ttsSettings").isObject()) {
+            fail("TTS settings must be an object.");
+        }
+        settings.ttsSettings =
+            values.value("ttsSettings").toObject().toVariantMap();
+    }
     validateSettings(settings);
     return settings;
 }
@@ -221,9 +306,14 @@ void SettingsStore::save(const AppSettings &settings) const
         {"geminiTtsVoice", settings.geminiTtsVoice},
         {"voiceSpeed", settings.voiceSpeed}
     };
+    QJsonObject savedValues = values;
+    if (!settings.ttsSettings.isEmpty()) {
+        savedValues.insert(
+            "ttsSettings", QJsonObject::fromVariantMap(settings.ttsSettings));
+    }
     const QJsonObject root = {
         {"schemaVersion", kSchemaVersion},
-        {"settings", values}
+        {"settings", savedValues}
     };
     const QByteArray contents = QJsonDocument(root).toJson(QJsonDocument::Indented);
 

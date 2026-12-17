@@ -1,12 +1,14 @@
 #include "tts_engine.h"
 
 #include <QHash>
+#include <QMetaType>
 #include <QPair>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QVector>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 namespace jule::games {
@@ -86,10 +88,7 @@ const QHash<QString, QVariantList> kThemeWords = {
 };
 
 constexpr int kTotalRounds = 10;
-constexpr int kThemeCollectionMs = 30000;
-constexpr int kThemeVotingMs = 30000;
 constexpr int kThemeTransitionMs = 3000;
-constexpr int kRoundTransitionMs = 6000;
 constexpr int kCompletionDisplayMs = 10000;
 const QStringList kThemeOrder = {
     QStringLiteral("dunia anime"),
@@ -110,6 +109,23 @@ QString normalizeText(const QString &value)
     result.remove(QRegularExpression("[^A-Z0-9 ]"));
     result.replace(QRegularExpression("\\s+"), " ");
     return result;
+}
+
+QVariantMap defaultTtsSettings()
+{
+    return {
+        {"roundSeconds", 300},
+        {"collectionSeconds", 30},
+        {"votingSeconds", 30},
+        {"roundTransitionSeconds", 6},
+        {"votingEnabled", true},
+        {"preferredTheme", QString()},
+        {"rewardRanges", QVariantMap{
+            {"easy", QVariantList{5, 10}},
+            {"medium", QVariantList{25, 50}},
+            {"hard", QVariantList{75, 100}}
+        }}
+    };
 }
 
 QHash<QChar, int> letterCounts(const QString &value)
@@ -460,6 +476,7 @@ QVariantMap buildCrossword(QVariantList &entries)
 TtsEngine::TtsEngine(QObject *parent)
     : QObject(parent)
 {
+    settings_ = defaultTtsSettings();
     timer_.setInterval(1000);
     connect(&timer_, &QTimer::timeout, this, &TtsEngine::onTick);
     phaseTimer_.setSingleShot(true);
@@ -556,9 +573,124 @@ TtsOperation TtsEngine::startThemeSession()
     leaderboardScores_.clear();
     leaderboardSolved_.clear();
     lastWinner_.clear();
-    phaseTimer_.start(kThemeCollectionMs);
+    phaseTimer_.start(settings_.value("collectionSeconds").toInt() * 1000);
     emit stateChanged();
     return {true, {}, "Pengumpulan tema TTS dimulai."};
+}
+
+TtsOperation TtsEngine::configureSettings(const QVariantMap &settings)
+{
+    if (active_) {
+        return {false, "tts_settings_active",
+                "Pengaturan hanya dapat diubah sebelum sesi TTS dimulai."};
+    }
+
+    static const QStringList allowedKeys = {
+        "roundSeconds",
+        "collectionSeconds",
+        "votingSeconds",
+        "roundTransitionSeconds",
+        "votingEnabled",
+        "preferredTheme",
+        "rewardRanges"
+    };
+    QVariantMap updated = settings_;
+    for (auto it = settings.cbegin(); it != settings.cend(); ++it) {
+        if (!allowedKeys.contains(it.key())) {
+            return {false, "tts_invalid_settings",
+                    "Pengaturan TTS berisi bidang yang tidak didukung."};
+        }
+        updated.insert(it.key(), it.value());
+    }
+
+    const auto validInteger = [&updated](
+        const QString &key, int minimum, int maximum) {
+        bool converted = false;
+        const double value = updated.value(key).toDouble(&converted);
+        return converted && std::isfinite(value) &&
+               std::floor(value) == value &&
+               value >= minimum && value <= maximum;
+    };
+    if (!validInteger("roundSeconds", 10, 3600) ||
+        !validInteger("collectionSeconds", 5, 300) ||
+        !validInteger("votingSeconds", 5, 300) ||
+        !validInteger("roundTransitionSeconds", 3, 15)) {
+        return {false, "tts_invalid_settings",
+                "Durasi TTS berada di luar rentang yang didukung."};
+    }
+    for (const QString &key : {
+             QStringLiteral("roundSeconds"),
+             QStringLiteral("collectionSeconds"),
+             QStringLiteral("votingSeconds"),
+             QStringLiteral("roundTransitionSeconds")}) {
+        updated.insert(key, static_cast<int>(updated.value(key).toDouble()));
+    }
+
+    const QVariant votingEnabled = updated.value("votingEnabled");
+    if (votingEnabled.metaType().id() != QMetaType::Bool) {
+        return {false, "tts_invalid_settings",
+                "Status voting harus berupa true atau false."};
+    }
+
+    const QVariant preferredTheme = updated.value("preferredTheme");
+    if (preferredTheme.metaType().id() != QMetaType::QString) {
+        return {false, "tts_invalid_settings", "Tema pilihan harus berupa teks."};
+    }
+    const QString preferred = preferredTheme.toString().trimmed();
+    const QString canonical = preferred.isEmpty()
+        ? QString()
+        : canonicalTheme(preferred);
+    if (!preferred.isEmpty() && canonical.isEmpty()) {
+        return {false, "tts_unsupported_theme",
+                "Tema pilihan tidak tersedia di bank TTS."};
+    }
+    updated.insert("preferredTheme", canonical);
+
+    const QVariant rangesValue = updated.value("rewardRanges");
+    if (rangesValue.metaType().id() != QMetaType::QVariantMap) {
+        return {false, "tts_invalid_settings", "Rentang reward TTS tidak valid."};
+    }
+    const QVariantMap ranges = rangesValue.toMap();
+    QVariantMap normalizedRanges;
+    for (const QString &difficulty : {QStringLiteral("easy"),
+                                      QStringLiteral("medium"),
+                                      QStringLiteral("hard")}) {
+        const QVariantList range = ranges.value(difficulty).toList();
+        if (range.size() != 2) {
+            return {false, "tts_invalid_settings",
+                    "Setiap tingkat kesulitan harus memiliki batas reward."};
+        }
+        bool minimumOk = false;
+        bool maximumOk = false;
+        const double minimumValue = range.at(0).toDouble(&minimumOk);
+        const double maximumValue = range.at(1).toDouble(&maximumOk);
+        if (!minimumOk || !maximumOk ||
+            std::floor(minimumValue) != minimumValue ||
+            std::floor(maximumValue) != maximumValue ||
+            minimumValue < 1 || maximumValue < minimumValue ||
+            maximumValue > 1000) {
+            return {false, "tts_invalid_settings",
+                    "Rentang reward TTS harus berada di antara 1 dan 1000."};
+        }
+        normalizedRanges.insert(
+            difficulty,
+            QVariantList{
+                static_cast<int>(minimumValue),
+                static_cast<int>(maximumValue)
+            });
+    }
+
+    for (const QString &difficulty : ranges.keys()) {
+        if (difficulty != "easy" && difficulty != "medium" &&
+            difficulty != "hard") {
+            return {false, "tts_invalid_settings",
+                    "Tingkat kesulitan reward TTS tidak dikenal."};
+        }
+    }
+    updated.insert("rewardRanges", normalizedRanges);
+    settings_ = updated;
+    emit stateChanged();
+    return {true, {}, "Pengaturan TTS berhasil diperbarui."};
 }
 
 bool TtsEngine::suggestTheme(
@@ -622,8 +754,21 @@ TtsOperation TtsEngine::finishThemeCollection()
         themeTally_.insert(theme, 0);
     }
     themeVotes_.clear();
+    const QString preferredTheme =
+        settings_.value("preferredTheme").toString();
+    if (!preferredTheme.isEmpty()) {
+        return selectTheme(preferredTheme);
+    }
+    if (!settings_.value("votingEnabled").toBool()) {
+        const QString selected = themeOptions_.at(
+            QRandomGenerator::global()->bounded(
+                static_cast<int>(themeOptions_.size())));
+        themeWinners_ = {selected};
+        beginThemeTransition(selected, themeWinners_, themeTally_, "community");
+        return {true, {}, "Tema TTS dipilih tanpa voting."};
+    }
     status_ = "voting";
-    phaseTimer_.start(kThemeVotingMs);
+    phaseTimer_.start(settings_.value("votingSeconds").toInt() * 1000);
     emit stateChanged();
     return {true, {}, "Voting tema TTS dimulai."};
 }
@@ -887,7 +1032,8 @@ TtsAnswerResult TtsEngine::processChatAnswer(
             });
         if (allSolved) {
             timer_.stop();
-            phaseTimer_.start(kRoundTransitionMs);
+            phaseTimer_.start(
+                settings_.value("roundTransitionSeconds").toInt() * 1000);
             status_ = "round_transition";
             roundExpired_ = false;
         }
@@ -900,6 +1046,11 @@ TtsAnswerResult TtsEngine::processChatAnswer(
 bool TtsEngine::isActive() const
 {
     return active_;
+}
+
+QVariantMap TtsEngine::settings() const
+{
+    return settings_;
 }
 
 bool TtsEngine::hasVisibleState() const
@@ -920,6 +1071,7 @@ QVariantMap TtsEngine::publicState() const
         {"secondsRemaining", secondsRemaining_},
         {"answers", answers_},
         {"sharedLetters", sharedLetters_},
+        {"settings", settings_},
         {"leaderboard", leaderboard_},
         {"lastWinner", lastWinner_}
     };
@@ -1108,7 +1260,7 @@ QVariantMap TtsEngine::overlayState() const
         {"points", lastWinner_.value("points")},
         {"roundExpired", revealAnswers},
         {"timer", status_ == "round_transition" ? phaseSeconds : secondsRemaining_},
-        {"roundDuration", 300},
+        {"roundDuration", settings_.value("roundSeconds")},
         {"transitionDuration", phaseSeconds},
         {"pausedPhase", status_ == "paused" ? QStringLiteral("round_playing") : QString()},
         {"statusMessage", QStringLiteral("Jawab kata berdasarkan petunjuk di live chat.")}
@@ -1123,7 +1275,8 @@ void TtsEngine::onTick()
         status_ = "round_transition";
         roundExpired_ = true;
         timer_.stop();
-        phaseTimer_.start(kRoundTransitionMs);
+        phaseTimer_.start(
+            settings_.value("roundTransitionSeconds").toInt() * 1000);
     }
     emit stateChanged();
 }
@@ -1141,6 +1294,16 @@ bool TtsEngine::beginRound()
         QVariantMap word = entry.toMap();
         word.insert("wordId", QStringLiteral("r%1-w%2").arg(round_).arg(index + 1));
         word.insert("solved", false);
+        const QString difficulty =
+            round_ <= 3 ? QStringLiteral("easy")
+            : round_ <= 6 ? QStringLiteral("medium")
+                          : QStringLiteral("hard");
+        const QVariantList rewardRange = settings_.value("rewardRanges")
+            .toMap().value(difficulty).toList();
+        const int minimum = rewardRange.at(0).toInt();
+        const int maximum = rewardRange.at(1).toInt();
+        word.insert("points", QRandomGenerator::global()->bounded(
+            minimum, maximum + 1));
         answers_.push_back(word);
     }
     sharedLetters_ = buildSharedLetterRack(answers_);
@@ -1162,7 +1325,7 @@ bool TtsEngine::beginRound()
         status_ = "round_error";
         return false;
     }
-    secondsRemaining_ = 300;
+    secondsRemaining_ = settings_.value("roundSeconds").toInt();
     status_ = "round_playing";
     timer_.start();
     return true;

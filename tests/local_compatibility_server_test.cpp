@@ -109,6 +109,7 @@ private slots:
     void acceptsFragmentedLargeRequestBodies();
     void startsSiapaAndRoutesSimulatedPlayerCommands();
     void quizConsumesSimulatedChatAndPublishesOverlayState();
+    void persistsTtsSettingsThroughCompatibilityApi();
     void ttsCollectsThemeSuggestionsFromChat();
     void ttsConsumesSimulatedChatAndPublishesOverlayState();
     void votesFromChatAndPublishesResultsToOverlays();
@@ -888,6 +889,72 @@ void LocalCompatibilityServerTest::ttsConsumesSimulatedChatAndPublishesOverlaySt
             server.port(),
             "POST",
             "/api/tts/action",
+            R"({"action":"stop"})"));
+    QVERIFY(stopped.startsWith("HTTP/1.1 200 OK"));
+}
+
+void LocalCompatibilityServerTest::persistsTtsSettingsThroughCompatibilityApi()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::SettingsStore settingsStore(
+        QDir(directory.path()).filePath("settings.json"));
+    jule::AppSettings settings;
+    jule::LocalCompatibilityServer server(
+        gameEngine,
+        directory.path(),
+        nullptr,
+        &settingsStore,
+        &settings);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray saved = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/tts/settings",
+            R"({"settings":{"roundSeconds":90,"preferredTheme":"transport"}})"));
+    QVERIFY(saved.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject savedPayload =
+        QJsonDocument::fromJson(responseBody(saved)).object();
+    QCOMPARE(savedPayload.value("settings").toObject()
+                 .value("roundSeconds").toInt(), 90);
+    const jule::AppSettings reloaded = settingsStore.load();
+    QCOMPARE(reloaded.ttsSettings.value("roundSeconds").toInt(), 90);
+    QCOMPARE(reloaded.ttsSettings.value("preferredTheme").toString(),
+             QString("transportasi"));
+
+    const QByteArray invalid = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/tts/settings",
+            R"({"settings":{"roundSeconds":5}})"));
+    QVERIFY(invalid.startsWith("HTTP/1.1 400 Bad Request"));
+    QCOMPARE(settingsStore.load().ttsSettings.value("roundSeconds").toInt(), 90);
+
+    const QByteArray started = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/tts/action",
+            R"({"action":"start","theme":"makanan indonesia"})"));
+    QVERIFY(started.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray blockedUpdate = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/tts/settings",
+            R"({"settings":{"roundSeconds":120}})"));
+    QVERIFY(blockedUpdate.startsWith("HTTP/1.1 409 Conflict"));
+    const QByteArray stopped = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/tts/action",
             R"({"action":"stop"})"));
     QVERIFY(stopped.startsWith("HTTP/1.1 200 OK"));
 }

@@ -17,6 +17,7 @@ private slots:
     void saveAndLoadRoundTrip();
     void rejectsUnknownFields();
     void rejectsUnsupportedVoiceSpeed();
+    void rejectsMalformedTtsSettings();
 };
 
 void SettingsStoreTest::missingFileReturnsDefaults()
@@ -48,6 +49,19 @@ void SettingsStoreTest::saveAndLoadRoundTrip()
     expected.geminiModel = "gemini-2.5-flash";
     expected.geminiTtsVoice = "Zephyr";
     expected.voiceSpeed = "fast";
+    expected.ttsSettings = {
+        {"roundSeconds", 90},
+        {"collectionSeconds", 45},
+        {"votingSeconds", 60},
+        {"roundTransitionSeconds", 8},
+        {"votingEnabled", true},
+        {"preferredTheme", "makanan indonesia"},
+        {"rewardRanges", QVariantMap{
+            {"easy", QVariantList{7, 12}},
+            {"medium", QVariantList{30, 55}},
+            {"hard", QVariantList{80, 120}}
+        }}
+    };
 
     store.save(expected);
     const jule::AppSettings actual = store.load();
@@ -69,6 +83,11 @@ void SettingsStoreTest::saveAndLoadRoundTrip()
     QCOMPARE(actual.geminiModel, expected.geminiModel);
     QCOMPARE(actual.geminiTtsVoice, expected.geminiTtsVoice);
     QCOMPARE(actual.voiceSpeed, expected.voiceSpeed);
+    QCOMPARE(actual.ttsSettings.value("roundSeconds").toInt(), 90);
+    QCOMPARE(actual.ttsSettings.value("preferredTheme").toString(),
+             QString("makanan indonesia"));
+    QCOMPARE(actual.ttsSettings.value("rewardRanges").toMap()
+                 .value("hard").toList().at(1).toInt(), 120);
 }
 
 void SettingsStoreTest::rejectsUnknownFields()
@@ -101,6 +120,17 @@ void SettingsStoreTest::rejectsUnsupportedVoiceSpeed()
 
     jule::AppSettings settings;
     settings.voiceSpeed = "very-fast";
+    const jule::SettingsStore store(directory.filePath("settings.json"));
+    QVERIFY_EXCEPTION_THROWN(store.save(settings), std::runtime_error);
+}
+
+void SettingsStoreTest::rejectsMalformedTtsSettings()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    jule::AppSettings settings;
+    settings.ttsSettings = {{"roundSeconds", 5}};
     const jule::SettingsStore store(directory.filePath("settings.json"));
     QVERIFY_EXCEPTION_THROWN(store.save(settings), std::runtime_error);
 }

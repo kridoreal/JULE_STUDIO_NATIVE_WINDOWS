@@ -24,6 +24,7 @@
 #include <cmath>
 #include <exception>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 
 #ifndef JULE_APP_VERSION
@@ -124,6 +125,15 @@ LocalCompatibilityServer::LocalCompatibilityServer(
       settingsUpdated_(std::move(settingsUpdated)),
       overlayRoot_(QDir::cleanPath(std::move(overlayRoot)))
 {
+    if (settings_ && !settings_->ttsSettings.isEmpty()) {
+        const games::TtsOperation configured =
+            ttsEngine_.configureSettings(settings_->ttsSettings);
+        if (!configured.success) {
+            throw std::runtime_error(
+                configured.message.toStdString());
+        }
+    }
+
     connect(&server_, &QTcpServer::newConnection,
             this, &LocalCompatibilityServer::acceptConnections);
     connect(&gameEngine_, &labirin::LabirinGameEngine::eventOccurred,
@@ -998,6 +1008,61 @@ void LocalCompatibilityServer::dispatch(
                 {"reason", result.reason},
                 {"message", result.message},
                 {"state", warzoneEngine_.publicState()}
+            });
+            return;
+        }
+        if (path == "/api/tts/settings") {
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            if (!document.isObject() ||
+                !document.object().value("settings").isObject()) {
+                reject(socket, 400, "invalid_tts_settings");
+                return;
+            }
+            if (!settingsStore_ || !settings_) {
+                reject(socket, 503, "tts_settings_storage_unavailable");
+                return;
+            }
+
+            const QVariantMap requestedSettings =
+                document.object().value("settings").toObject().toVariantMap();
+            const QVariantMap previousTtsSettings = ttsEngine_.settings();
+            const games::TtsOperation configured =
+                ttsEngine_.configureSettings(requestedSettings);
+            if (!configured.success) {
+                respondJson(socket,
+                    configured.reason == "tts_settings_active" ? 409 : 400,
+                    {
+                        {"success", false},
+                        {"reason", configured.reason},
+                        {"message", configured.message},
+                        {"settings", previousTtsSettings}
+                    });
+                return;
+            }
+
+            AppSettings updatedSettings = *settings_;
+            updatedSettings.ttsSettings = ttsEngine_.settings();
+            try {
+                settingsStore_->save(updatedSettings);
+            } catch (const std::exception &) {
+                const games::TtsOperation rollback =
+                    ttsEngine_.configureSettings(previousTtsSettings);
+                respondJson(socket, 500, {
+                    {"success", false},
+                    {"reason", rollback.success
+                         ? QStringLiteral("tts_settings_save_failed")
+                         : QStringLiteral("tts_settings_rollback_failed")},
+                    {"message", rollback.success
+                         ? QStringLiteral("Pengaturan TTS gagal disimpan.")
+                         : QStringLiteral("Pengaturan gagal disimpan dan konfigurasi runtime tidak dapat dipulihkan.")}
+                });
+                return;
+            }
+            *settings_ = updatedSettings;
+            if (settingsUpdated_) settingsUpdated_(updatedSettings);
+            respondJson(socket, 200, {
+                {"success", true},
+                {"settings", ttsEngine_.settings()}
             });
             return;
         }

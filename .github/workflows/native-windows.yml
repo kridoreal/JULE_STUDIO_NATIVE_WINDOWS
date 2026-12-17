@@ -136,6 +136,16 @@ jobs:
             if (Test-Path speech-audio-test-output.txt) {
               Get-Content speech-audio-test-output.txt
             }
+            & build\Release\TtsEngineTests.exe -v2 -o tts-engine-test-output.txt,txt
+            Write-Host "TtsEngineTests exit code: $LASTEXITCODE"
+            if (Test-Path tts-engine-test-output.txt) {
+              Get-Content tts-engine-test-output.txt
+            }
+            & build\Release\SettingsStoreTests.exe -v2 -o settings-store-test-output.txt,txt
+            Write-Host "SettingsStoreTests exit code: $LASTEXITCODE"
+            if (Test-Path settings-store-test-output.txt) {
+              Get-Content settings-store-test-output.txt
+            }
             exit 1
           }
 

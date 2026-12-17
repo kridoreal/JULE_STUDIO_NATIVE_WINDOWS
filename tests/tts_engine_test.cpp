@@ -16,6 +16,8 @@ private slots:
     void collectsAndVotesForThemes();
     void suppliesFiveWordsForEverySupportedTheme();
     void hostCanSelectSupportedTheme();
+    void configuresTtsDurationsAndRewards();
+    void preferredThemeCanSkipCommunityVoting();
     void solvingAllWordsClosesRound();
     void roundTimeoutRevealsAnswers();
 };
@@ -208,6 +210,53 @@ void TtsEngineTest::hostCanSelectSupportedTheme()
     for (const QVariant &votes : tally) {
         QCOMPARE(votes.toInt(), 0);
     }
+    QVERIFY(engine.stop().success);
+}
+
+void TtsEngineTest::configuresTtsDurationsAndRewards()
+{
+    jule::games::TtsEngine engine;
+    const auto invalid = engine.configureSettings({{"roundSeconds", 9}});
+    QVERIFY(!invalid.success);
+    QCOMPARE(engine.settings().value("roundSeconds").toInt(), 300);
+    QVERIFY(!engine.configureSettings({{"preferredTheme", "unsupported"}}).success);
+
+    const QVariantMap rewards = {
+        {"easy", QVariantList{11, 11}},
+        {"medium", QVariantList{25, 50}},
+        {"hard", QVariantList{75, 100}}
+    };
+    const auto configured = engine.configureSettings({
+        {"roundSeconds", 60},
+        {"rewardRanges", rewards}
+    });
+    QVERIFY(configured.success);
+    QVERIFY(engine.start("makanan indonesia").success);
+    QCOMPARE(engine.publicState().value("secondsRemaining").toInt(), 60);
+    QCOMPARE(engine.overlayState().value("roundDuration").toInt(), 60);
+    const auto answer = engine.processChatAnswer("viewer", "SATE");
+    QVERIFY(answer.correct);
+    QCOMPARE(answer.points, 11);
+    QVERIFY(!engine.configureSettings({{"roundSeconds", 90}}).success);
+    QVERIFY(engine.stop().success);
+}
+
+void TtsEngineTest::preferredThemeCanSkipCommunityVoting()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.configureSettings({
+        {"preferredTheme", "transport"},
+        {"votingEnabled", false}
+    }).success);
+    QVERIFY(engine.startThemeSession().success);
+    const auto collectionFinished = engine.finishThemeCollection();
+    QVERIFY(collectionFinished.success);
+    QCOMPARE(engine.publicState().value("status").toString(),
+             QString("theme_transition"));
+    QCOMPARE(engine.overlayState().value("theme").toString(),
+             QString("transportasi"));
+    QCOMPARE(engine.overlayState().value("themeSource").toString(),
+             QString("host"));
     QVERIFY(engine.stop().success);
 }
 

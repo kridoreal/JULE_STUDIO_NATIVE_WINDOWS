@@ -8,6 +8,7 @@
 #include <QFrame>
 #include <QFont>
 #include <QFormLayout>
+#include <QHash>
 #include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -390,22 +391,95 @@ QWidget *MainWindow::createTtsPage()
     layout->addWidget(heading);
 
     auto *theme = new QComboBox(page);
-    theme->addItems({
-        tr("makanan indonesia"), tr("dunia anime"),
-        tr("hewan langka"), tr("teknologi masa depan"),
-        tr("mitologi nusantara"), tr("dunia roblox"),
-        tr("planet dan antariksa"), tr("legenda horor"),
-        tr("game rpg"), tr("transportasi")
-    });
+    const QStringList supportedThemes = {
+        "makanan indonesia", "dunia anime", "hewan langka",
+        "teknologi masa depan", "mitologi nusantara", "dunia roblox",
+        "planet dan antariksa", "legenda horor", "game rpg", "transportasi"
+    };
+    for (const QString &supportedTheme : supportedThemes) {
+        theme->addItem(supportedTheme);
+    }
     auto *status = new QLabel(tr("TTS belum dimulai."), page);
     status->setWordWrap(true);
     auto *preview = new QPlainTextEdit(page);
     preview->setReadOnly(true);
     preview->setPlaceholderText(tr("State ronde dan leaderboard akan tampil di sini."));
 
+    const QVariantMap ttsSettings = settings_.ttsSettings;
+    const QVariantMap defaultRewardRanges = {
+        {"easy", QVariantList{5, 10}},
+        {"medium", QVariantList{25, 50}},
+        {"hard", QVariantList{75, 100}}
+    };
+    const QVariantMap rewardRanges = ttsSettings.contains("rewardRanges")
+        ? ttsSettings.value("rewardRanges").toMap()
+        : defaultRewardRanges;
     auto *form = new QFormLayout();
     form->addRow(tr("Tema"), theme);
+    auto *roundSeconds = new QSpinBox(page);
+    roundSeconds->setRange(10, 3600);
+    roundSeconds->setValue(ttsSettings.value("roundSeconds", 300).toInt());
+    form->addRow(tr("Durasi ronde (detik)"), roundSeconds);
+    auto *collectionSeconds = new QSpinBox(page);
+    collectionSeconds->setRange(5, 300);
+    collectionSeconds->setValue(ttsSettings.value("collectionSeconds", 30).toInt());
+    form->addRow(tr("Pengumpulan tema (detik)"), collectionSeconds);
+    auto *votingSeconds = new QSpinBox(page);
+    votingSeconds->setRange(5, 300);
+    votingSeconds->setValue(ttsSettings.value("votingSeconds", 30).toInt());
+    form->addRow(tr("Voting tema (detik)"), votingSeconds);
+    auto *roundTransitionSeconds = new QSpinBox(page);
+    roundTransitionSeconds->setRange(3, 15);
+    roundTransitionSeconds->setValue(
+        ttsSettings.value("roundTransitionSeconds", 6).toInt());
+    form->addRow(tr("Transisi ronde (detik)"), roundTransitionSeconds);
+    auto *votingEnabled = new QCheckBox(tr("Aktifkan voting komunitas"), page);
+    votingEnabled->setChecked(ttsSettings.value("votingEnabled", true).toBool());
+    form->addRow(tr("Voting"), votingEnabled);
+    auto *preferredTheme = new QComboBox(page);
+    preferredTheme->addItem(tr("Gunakan voting/acak"), QString());
+    for (const QString &supportedTheme : supportedThemes) {
+        preferredTheme->addItem(supportedTheme, supportedTheme);
+    }
+    preferredTheme->setCurrentIndex(preferredTheme->findData(
+        ttsSettings.value("preferredTheme").toString()));
+    form->addRow(tr("Tema pilihan"), preferredTheme);
+
+    QHash<QString, QSpinBox *> rewardMinimums;
+    QHash<QString, QSpinBox *> rewardMaximums;
+    for (const QString &difficulty : {
+             QStringLiteral("easy"),
+             QStringLiteral("medium"),
+             QStringLiteral("hard")}) {
+        const QVariantList range = rewardRanges.value(difficulty).toList();
+        const int defaultMinimum = difficulty == "easy" ? 5
+            : difficulty == "medium" ? 25 : 75;
+        const int defaultMaximum = difficulty == "easy" ? 10
+            : difficulty == "medium" ? 50 : 100;
+        auto *rangeEditor = new QWidget(page);
+        auto *rangeLayout = new QHBoxLayout(rangeEditor);
+        rangeLayout->setContentsMargins(0, 0, 0, 0);
+        auto *minimum = new QSpinBox(rangeEditor);
+        minimum->setRange(1, 1000);
+        minimum->setPrefix(tr("Min "));
+        minimum->setValue(range.isEmpty()
+            ? defaultMinimum
+            : range.first().toInt());
+        auto *maximum = new QSpinBox(rangeEditor);
+        maximum->setRange(1, 1000);
+        maximum->setPrefix(tr("Maks "));
+        maximum->setValue(range.size() < 2
+            ? defaultMaximum
+            : range.at(1).toInt());
+        rangeLayout->addWidget(minimum);
+        rangeLayout->addWidget(maximum);
+        form->addRow(tr("Reward %1").arg(difficulty), rangeEditor);
+        rewardMinimums.insert(difficulty, minimum);
+        rewardMaximums.insert(difficulty, maximum);
+    }
     layout->addLayout(form);
+    auto *saveTtsSettings = new QPushButton(tr("Simpan pengaturan TTS"), page);
+    layout->addWidget(saveTtsSettings, 0, Qt::AlignLeft);
     auto *buttons = new QHBoxLayout();
     auto *start = new QPushButton(tr("Mulai"), page);
     auto *startCommunity = new QPushButton(tr("Mulai tema komunitas"), page);
@@ -425,6 +499,63 @@ QWidget *MainWindow::createTtsPage()
     layout->addLayout(buttons);
     layout->addWidget(status);
     layout->addWidget(preview, 1);
+
+    connect(saveTtsSettings, &QPushButton::clicked, this,
+            [this, status, preview, roundSeconds, collectionSeconds,
+             votingSeconds, roundTransitionSeconds, votingEnabled,
+             preferredTheme, rewardMinimums, rewardMaximums] {
+        QJsonObject rewards;
+        for (const QString &difficulty : {
+                 QStringLiteral("easy"),
+                 QStringLiteral("medium"),
+                 QStringLiteral("hard")}) {
+            const int minimum = rewardMinimums.value(difficulty)->value();
+            const int maximum = rewardMaximums.value(difficulty)->value();
+            if (maximum < minimum) {
+                status->setText(tr("Batas maksimum reward harus sama dengan atau lebih besar dari minimum."));
+                return;
+            }
+            QJsonArray range;
+            range.append(minimum);
+            range.append(maximum);
+            rewards.insert(difficulty, range);
+        }
+        const QJsonObject settings{
+            {"roundSeconds", roundSeconds->value()},
+            {"collectionSeconds", collectionSeconds->value()},
+            {"votingSeconds", votingSeconds->value()},
+            {"roundTransitionSeconds", roundTransitionSeconds->value()},
+            {"votingEnabled", votingEnabled->isChecked()},
+            {"preferredTheme", preferredTheme->currentData().toString()},
+            {"rewardRanges", rewards}
+        };
+        QNetworkRequest request(
+            QUrl(QStringLiteral("http://127.0.0.1:%1/api/tts/settings")
+                     .arg(localServer_.port())));
+        request.setHeader(QNetworkRequest::ContentTypeHeader,
+                          QStringLiteral("application/json"));
+        QNetworkReply *reply = networkAccessManager_->post(
+            request, QJsonDocument(QJsonObject{{"settings", settings}})
+                         .toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this, [reply, status, preview] {
+            const QJsonObject payload =
+                QJsonDocument::fromJson(reply->readAll()).object();
+            const bool success = payload.value("success").toBool();
+            QString message = payload.value("message").toString();
+            if (message.isEmpty()) {
+                message = success
+                    ? tr("Pengaturan TTS tersimpan.")
+                    : reply->errorString();
+            }
+            status->setText(message);
+            if (success) {
+                preview->setPlainText(QString::fromUtf8(
+                    QJsonDocument(payload.value("settings").toObject())
+                        .toJson(QJsonDocument::Indented)));
+            }
+            reply->deleteLater();
+        });
+    });
 
     const auto action = [this, status, preview](const QString &name,
                                                  const QJsonObject &extra) {
