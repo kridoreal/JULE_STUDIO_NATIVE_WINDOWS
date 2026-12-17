@@ -27,6 +27,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/games/quiz/quiz_question_generator.h
     src/games/siapa/siapa_engine.cpp
     src/games/siapa/siapa_engine.h
+    src/games/throwables/throwables_engine.cpp
+    src/games/throwables/throwables_engine.h
     src/games/siapa/siapa_history_store.cpp
     src/games/siapa/siapa_history_store.h
     src/main.cpp
@@ -145,6 +147,8 @@ if(BUILD_TESTING)
         src/games/quiz/quiz_engine.h
         src/games/siapa/siapa_engine.cpp
         src/games/siapa/siapa_engine.h
+        src/games/throwables/throwables_engine.cpp
+        src/games/throwables/throwables_engine.h
         src/games/siapa/siapa_history_store.cpp
         src/games/siapa/siapa_history_store.h
         src/games/labirin/labirin_game_engine.cpp
@@ -193,6 +197,15 @@ if(BUILD_TESTING)
     target_include_directories(MediaShareEngineTests PRIVATE src)
     target_link_libraries(MediaShareEngineTests PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME MediaShareEngineTests COMMAND MediaShareEngineTests)
+
+    qt_add_executable(ThrowablesEngineTests
+        src/games/throwables/throwables_engine.cpp
+        src/games/throwables/throwables_engine.h
+        tests/throwables_engine_test.cpp
+    )
+    target_include_directories(ThrowablesEngineTests PRIVATE src)
+    target_link_libraries(ThrowablesEngineTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME ThrowablesEngineTests COMMAND ThrowablesEngineTests)
 
     qt_add_executable(QuizEngineTests
         src/games/quiz/quiz_engine.cpp

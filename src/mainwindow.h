@@ -8,6 +8,7 @@
 #include "games/quiz/quiz_question_generator.h"
 #include "games/siapa/siapa_engine.h"
 #include "games/siapa/siapa_history_store.h"
+#include "games/throwables/throwables_engine.h"
 #include "games/voting/voting_engine.h"
 #include "server/local_compatibility_server.h"
 #include "settings_store.h"
@@ -56,6 +57,7 @@ private:
     QWidget *createQuizPage();
     QWidget *createVotingPage();
     QWidget *createMediaSharePage();
+    QWidget *createThrowablesPage();
     void applySettings(const AppSettings &settings);
     void saveSettings();
     void refreshCredentialStatus();
@@ -65,6 +67,7 @@ private:
     void refreshQuizPage();
     void refreshVotingPage();
     void refreshMediaSharePage();
+    void refreshThrowablesPage();
     void joinLabirinPlayer();
     void moveLabirinPlayer();
 
@@ -80,6 +83,7 @@ private:
     games::QuizQuestionGenerator quizQuestionGenerator_;
     games::VotingEngine votingEngine_;
     games::MediaShareEngine mediaShareEngine_;
+    games::ThrowablesEngine throwablesEngine_;
     LocalCompatibilityServer localServer_;
     QListWidget *navigation_ = nullptr;
     QStackedWidget *pages_ = nullptr;
@@ -107,6 +111,7 @@ private:
     QLabel *quizStatus_ = nullptr;
     QLabel *votingStatus_ = nullptr;
     QLabel *mediaShareStatus_ = nullptr;
+    QLabel *throwablesStatus_ = nullptr;
     QLineEdit *votingOptions_ = nullptr;
     QLineEdit *mediaShareUrl_ = nullptr;
     QLineEdit *mediaShareUsername_ = nullptr;
@@ -121,6 +126,9 @@ private:
     QLineEdit *quizTopic_ = nullptr;
     QPlainTextEdit *votingPreview_ = nullptr;
     QPlainTextEdit *mediaSharePreview_ = nullptr;
+    QPlainTextEdit *throwablesEditor_ = nullptr;
+    QPlainTextEdit *throwablesSettingsEditor_ = nullptr;
+    QListWidget *throwablesItems_ = nullptr;
     QPlainTextEdit *quizQuestions_ = nullptr;
     QPlainTextEdit *quizPreview_ = nullptr;
     QLineEdit *labirinUsername_ = nullptr;

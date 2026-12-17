@@ -53,6 +53,8 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
           QDir(appDataDirectory_).filePath("quiz-questions.json")),
       mediaShareEngine_(
           QDir(appDataDirectory_).filePath("media-share.json")),
+      throwablesEngine_(
+          QDir(appDataDirectory_).filePath("throwables.json")),
       localServer_(
           labirinGame_,
           QDir(QCoreApplication::applicationDirPath()).filePath("resources/overlay"),
@@ -76,11 +78,18 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     localServer_.setQuizEngine(&quizEngine_);
     localServer_.setVotingEngine(&votingEngine_);
     localServer_.setMediaShareEngine(&mediaShareEngine_);
+    localServer_.setThrowablesEngine(&throwablesEngine_);
     connect(&mediaShareEngine_, &games::MediaShareEngine::stateChanged,
             this, &MainWindow::refreshMediaSharePage);
     connect(&mediaShareEngine_, &games::MediaShareEngine::persistenceError,
             this, [this](const QString &message) {
         statusBar()->showMessage(tr("Media Share: %1").arg(message), 15000);
+    });
+    connect(&throwablesEngine_, &games::ThrowablesEngine::stateChanged,
+            this, &MainWindow::refreshThrowablesPage);
+    connect(&throwablesEngine_, &games::ThrowablesEngine::persistenceError,
+            this, [this](const QString &message) {
+        statusBar()->showMessage(tr("Throwables: %1").arg(message), 15000);
     });
     networkAccessManager_ = new QNetworkAccessManager(this);
     setupTrayIcon();
@@ -101,6 +110,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         tr("Tebak Kata"),
         tr("Voting"),
         tr("Media Share"),
+        tr("Throwables"),
         tr("OBS Overlays"),
         tr("Pengaturan")
     });
@@ -128,6 +138,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     pages_->addWidget(createQuizPage());
     pages_->addWidget(createVotingPage());
     pages_->addWidget(createMediaSharePage());
+    pages_->addWidget(createThrowablesPage());
     pages_->addWidget(createPage(
         tr("OBS Overlays"),
         tr("Aset web disajikan server loopback; kompatibilitas saat ini mencakup HTTP dan SSE."),
@@ -533,6 +544,148 @@ QWidget *MainWindow::createMediaSharePage()
     });
 
     refreshMediaSharePage();
+    return page;
+}
+
+QWidget *MainWindow::createThrowablesPage()
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 28, 36, 24);
+    layout->setSpacing(10);
+
+    auto *heading = new QLabel(tr("Throwables"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(22);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+
+    auto *description = new QLabel(
+        tr("Katalog item dan pengaturan overlay Throwables disimpan lokal. Trigger live, poin, identitas pemain, dan riwayat belum dipindahkan."),
+        page);
+    description->setWordWrap(true);
+    layout->addWidget(description);
+
+    throwablesStatus_ = new QLabel(page);
+    throwablesStatus_->setWordWrap(true);
+    layout->addWidget(throwablesStatus_);
+
+    auto *editors = new QHBoxLayout();
+    throwablesItems_ = new QListWidget(page);
+    throwablesItems_->setMinimumWidth(210);
+    editors->addWidget(throwablesItems_);
+
+    auto *editorColumn = new QVBoxLayout();
+    editorColumn->addWidget(new QLabel(tr("Item JSON"), page));
+    throwablesEditor_ = new QPlainTextEdit(page);
+    throwablesEditor_->setPlaceholderText(
+        tr("Pilih item atau buat item baru; ubah properti JSON lalu simpan."));
+    editorColumn->addWidget(throwablesEditor_, 2);
+
+    auto *itemActions = new QHBoxLayout();
+    auto *newItem = new QPushButton(tr("Item baru"), page);
+    auto *saveItem = new QPushButton(tr("Simpan item"), page);
+    auto *deleteItem = new QPushButton(tr("Hapus item"), page);
+    auto *resetItems = new QPushButton(tr("Pulihkan default"), page);
+    itemActions->addWidget(newItem);
+    itemActions->addWidget(saveItem);
+    itemActions->addWidget(deleteItem);
+    itemActions->addWidget(resetItems);
+    editorColumn->addLayout(itemActions);
+
+    editorColumn->addWidget(new QLabel(tr("Pengaturan Throwables JSON"), page));
+    throwablesSettingsEditor_ = new QPlainTextEdit(page);
+    throwablesSettingsEditor_->setMaximumHeight(125);
+    editorColumn->addWidget(throwablesSettingsEditor_);
+    auto *saveSettings = new QPushButton(tr("Simpan pengaturan"), page);
+    editorColumn->addWidget(saveSettings, 0, Qt::AlignLeft);
+    editors->addLayout(editorColumn, 1);
+    layout->addLayout(editors, 1);
+
+    connect(throwablesItems_, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row < 0) return;
+        const QString id = throwablesItems_->item(row)->data(Qt::UserRole).toString();
+        for (const QVariant &entry : throwablesEngine_.listItems()) {
+            const QVariantMap item = entry.toMap();
+            if (item.value("id").toString() == id) {
+                throwablesEditor_->setPlainText(QString::fromUtf8(
+                    QJsonDocument(QJsonObject::fromVariantMap(item))
+                        .toJson(QJsonDocument::Indented)));
+                break;
+            }
+        }
+    });
+    connect(newItem, &QPushButton::clicked, this, [this] {
+        throwablesItems_->setCurrentRow(-1);
+        throwablesItems_->clearSelection();
+        throwablesEditor_->setPlainText(QString::fromUtf8(
+            QJsonDocument(QJsonObject{
+                {"id", "item-baru"}, {"name", "Item baru"}, {"icon", "🎯"},
+                {"price", 50}, {"throwAnimation", "arc"},
+                {"impactAnimation", "splat"}, {"soundEffect", "slap"},
+                {"durationMs", 2000}, {"cooldownMs", 5000},
+                {"enabled", true}, {"sortOrder", 11}, {"description", ""}
+            }).toJson(QJsonDocument::Indented)));
+        throwablesStatus_->setText(tr("Edit JSON lalu pilih Simpan item untuk menambahkan."));
+    });
+    connect(saveItem, &QPushButton::clicked, this, [this] {
+        QJsonParseError error;
+        const QJsonDocument document = QJsonDocument::fromJson(
+            throwablesEditor_->toPlainText().toUtf8(), &error);
+        if (error.error != QJsonParseError::NoError || !document.isObject()) {
+            throwablesStatus_->setText(tr("JSON item tidak valid: %1").arg(error.errorString()));
+            return;
+        }
+        const QVariantMap item = document.object().toVariantMap();
+        const int row = throwablesItems_->currentRow();
+        const auto result = row >= 0
+            ? throwablesEngine_.updateItem(
+                throwablesItems_->item(row)->data(Qt::UserRole).toString(), item)
+            : throwablesEngine_.createItem(item);
+        if (!result.success) {
+            throwablesStatus_->setText(
+                tr("Item tidak tersimpan: %1").arg(result.reason));
+            return;
+        }
+        throwablesStatus_->setText(tr("Item tersimpan."));
+        refreshThrowablesPage();
+    });
+    connect(deleteItem, &QPushButton::clicked, this, [this] {
+        const int row = throwablesItems_->currentRow();
+        if (row < 0) return;
+        const auto result = throwablesEngine_.deleteItem(
+            throwablesItems_->item(row)->data(Qt::UserRole).toString());
+        throwablesStatus_->setText(
+            result.success ? tr("Item dihapus.")
+                           : tr("Item tidak dihapus: %1").arg(result.reason));
+        refreshThrowablesPage();
+    });
+    connect(resetItems, &QPushButton::clicked, this, [this] {
+        const auto result = throwablesEngine_.resetItems();
+        throwablesStatus_->setText(
+            result.success ? tr("Katalog default dipulihkan.")
+                           : tr("Default gagal dipulihkan: %1").arg(result.reason));
+        refreshThrowablesPage();
+    });
+    connect(saveSettings, &QPushButton::clicked, this, [this] {
+        QJsonParseError error;
+        const QJsonDocument document = QJsonDocument::fromJson(
+            throwablesSettingsEditor_->toPlainText().toUtf8(), &error);
+        if (error.error != QJsonParseError::NoError || !document.isObject()) {
+            throwablesStatus_->setText(
+                tr("JSON pengaturan tidak valid: %1").arg(error.errorString()));
+            return;
+        }
+        const auto result =
+            throwablesEngine_.saveSettings(document.object().toVariantMap());
+        throwablesStatus_->setText(
+            result.success ? tr("Pengaturan tersimpan.")
+                           : tr("Pengaturan ditolak: %1").arg(result.reason));
+        refreshThrowablesPage();
+    });
+
+    refreshThrowablesPage();
     return page;
 }
 
@@ -973,6 +1126,43 @@ void MainWindow::refreshMediaSharePage()
     mediaShareClearButton_->setEnabled(
         storageError.isEmpty() && queueAvailable);
     mediaShareRemoveButton_->setEnabled(storageError.isEmpty() && queueAvailable);
+}
+
+void MainWindow::refreshThrowablesPage()
+{
+    if (!throwablesStatus_ || !throwablesItems_ ||
+        !throwablesEditor_ || !throwablesSettingsEditor_) {
+        return;
+    }
+    const QString selectedId = throwablesItems_->currentItem()
+        ? throwablesItems_->currentItem()->data(Qt::UserRole).toString()
+        : QString();
+    throwablesItems_->clear();
+    int selectedRow = -1;
+    int row = 0;
+    for (const QVariant &entry : throwablesEngine_.listItems()) {
+        const QVariantMap item = entry.toMap();
+        auto *listItem = new QListWidgetItem(
+            QStringLiteral("%1 %2 (%3)")
+                .arg(item.value("icon").toString(),
+                     item.value("name").toString(),
+                     item.value("id").toString()),
+            throwablesItems_);
+        listItem->setData(Qt::UserRole, item.value("id"));
+        if (item.value("id").toString() == selectedId) selectedRow = row;
+        ++row;
+    }
+    if (selectedRow >= 0) {
+        throwablesItems_->setCurrentRow(selectedRow);
+    }
+    const QString storageError = throwablesEngine_.storageError();
+    throwablesStatus_->setText(
+        storageError.isEmpty()
+            ? tr("%1 item katalog tersedia.").arg(throwablesEngine_.listItems().size())
+            : storageError);
+    throwablesSettingsEditor_->setPlainText(QString::fromUtf8(
+        QJsonDocument(QJsonObject::fromVariantMap(throwablesEngine_.settings()))
+            .toJson(QJsonDocument::Indented)));
 }
 
 void MainWindow::refreshLabirinGame()

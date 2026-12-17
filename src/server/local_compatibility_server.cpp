@@ -175,10 +175,12 @@ void LocalCompatibilityServer::close()
     sockets.unite(eventStreams_);
     sockets.unite(chatEventStreams_);
     sockets.unite(mediaShareEventStreams_);
+    sockets.unite(throwablesEventStreams_);
     requestBuffers_.clear();
     eventStreams_.clear();
     chatEventStreams_.clear();
     mediaShareEventStreams_.clear();
+    throwablesEventStreams_.clear();
     for (QTcpSocket *socket : sockets) {
         socket->disconnect(this);
         socket->abort();
@@ -263,6 +265,27 @@ void LocalCompatibilityServer::setMediaShareEngine(
     }
 }
 
+void LocalCompatibilityServer::setThrowablesEngine(
+    games::ThrowablesEngine *throwablesEngine)
+{
+    if (throwablesEngine_) {
+        disconnect(throwablesEngine_, &games::ThrowablesEngine::stateChanged,
+                   this, &LocalCompatibilityServer::publishThrowablesState);
+    }
+    QObject::disconnect(throwablesSettingsConnection_);
+    throwablesEngine_ = throwablesEngine;
+    if (throwablesEngine_) {
+        connect(throwablesEngine_, &games::ThrowablesEngine::stateChanged,
+                this, &LocalCompatibilityServer::publishThrowablesState);
+        throwablesSettingsConnection_ =
+            connect(throwablesEngine_, &games::ThrowablesEngine::settingsChanged,
+                this, [this](const QVariantMap &settings) {
+            publishThrowablesSettings(settings);
+            publishOverlayState();
+        });
+    }
+}
+
 void LocalCompatibilityServer::acceptConnections()
 {
     while (server_.hasPendingConnections()) {
@@ -285,6 +308,7 @@ void LocalCompatibilityServer::acceptConnections()
             eventStreams_.remove(socket);
             chatEventStreams_.remove(socket);
             mediaShareEventStreams_.remove(socket);
+            throwablesEventStreams_.remove(socket);
             socket->deleteLater();
         });
     }
@@ -295,7 +319,8 @@ void LocalCompatibilityServer::receiveRequest(QTcpSocket *socket)
     if (!requestBuffers_.contains(socket) ||
         eventStreams_.contains(socket) ||
         chatEventStreams_.contains(socket) ||
-        mediaShareEventStreams_.contains(socket)) {
+        mediaShareEventStreams_.contains(socket) ||
+        throwablesEventStreams_.contains(socket)) {
         return;
     }
 
@@ -397,7 +422,7 @@ bool LocalCompatibilityServer::parseRequest(
             return false;
         }
     }
-    if (contentLength > 0 && request.method != "POST") {
+    if (contentLength > 0 && request.method != "POST" && request.method != "PUT") {
         requiredBytes = -1;
         return false;
     }
@@ -450,7 +475,8 @@ void LocalCompatibilityServer::dispatch(
     const HttpRequest &request)
 {
     if (request.method != "GET" && request.method != "HEAD" &&
-        request.method != "POST" && request.method != "DELETE") {
+        request.method != "POST" && request.method != "PUT" &&
+        request.method != "DELETE") {
         respond(socket, 405, "application/json; charset=utf-8",
                 R"({"success":false,"reason":"method_not_allowed"})");
         return;
@@ -486,7 +512,8 @@ void LocalCompatibilityServer::dispatch(
         }
     }
 
-    if (request.method == "POST" || request.method == "DELETE") {
+    if (request.method == "POST" || request.method == "PUT" ||
+        request.method == "DELETE") {
         if (!validateOrigin(request)) {
             reject(socket, 403, "cross_origin_request");
             return;
@@ -494,6 +521,23 @@ void LocalCompatibilityServer::dispatch(
     }
 
     if (request.method == "DELETE") {
+        const QString throwablePrefix = QStringLiteral("/api/throwables/items/");
+        if (path.startsWith(throwablePrefix)) {
+            if (!throwablesEngine_) {
+                reject(socket, 503, "throwables_unavailable");
+                return;
+            }
+            const auto result =
+                throwablesEngine_->deleteItem(path.mid(throwablePrefix.size()));
+            QVariantMap response = {{"success", result.success}};
+            if (result.success) {
+                response.insert("id", result.value.value("id"));
+            } else {
+                response.insert("reason", result.reason);
+            }
+            respondJson(socket, result.statusCode, response);
+            return;
+        }
         const QString prefix = QStringLiteral("/api/mediashare/queue/");
         if (path.startsWith(prefix)) {
             serveMediaShareRemove(socket, path.mid(prefix.size()));
@@ -504,6 +548,41 @@ void LocalCompatibilityServer::dispatch(
     }
 
     if (request.method == "POST") {
+        if (path == "/api/throwables/settings" || path == "/api/throwables/items" ||
+            path == "/api/throwables/items/reset") {
+            if (!throwablesEngine_) {
+                reject(socket, 503, "throwables_unavailable");
+                return;
+            }
+            ThrowablesResult result;
+            if (path == "/api/throwables/settings") {
+                const QJsonDocument document = QJsonDocument::fromJson(request.body);
+                if (!document.isObject()) {
+                    reject(socket, 400, "invalid_json_body");
+                    return;
+                }
+                result = throwablesEngine_->saveSettings(document.object().toVariantMap());
+            } else if (path == "/api/throwables/items/reset") {
+                result = throwablesEngine_->resetItems();
+            } else {
+                const QJsonDocument document = QJsonDocument::fromJson(request.body);
+                if (!document.isObject()) {
+                    reject(socket, 400, "invalid_json_body");
+                    return;
+                }
+                result = throwablesEngine_->createItem(document.object().toVariantMap());
+            }
+            QVariantMap response = {{"success", result.success}};
+            if (result.success) {
+                for (const QString &key : QStringList{"item", "items", "settings"}) {
+                    if (result.value.contains(key)) response.insert(key, result.value.value(key));
+                }
+            } else {
+                response.insert("reason", result.reason);
+            }
+            respondJson(socket, result.statusCode, response);
+            return;
+        }
         if (path == "/api/config") {
             serveConfig(socket, request.body, false);
             return;
@@ -556,7 +635,68 @@ void LocalCompatibilityServer::dispatch(
         return;
     }
 
+    if (request.method == "PUT") {
+        const QString prefix = QStringLiteral("/api/throwables/items/");
+        if (path.startsWith(prefix)) {
+            if (!throwablesEngine_) {
+                reject(socket, 503, "throwables_unavailable");
+                return;
+            }
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            if (!document.isObject()) {
+                reject(socket, 400, "invalid_json_body");
+                return;
+            }
+            const auto result = throwablesEngine_->updateItem(
+                path.mid(prefix.size()), document.object().toVariantMap());
+            QVariantMap response = {{"success", result.success}};
+            if (result.success) {
+                response.insert("item", result.value.value("item"));
+            } else {
+                response.insert("reason", result.reason);
+            }
+            respondJson(socket, result.statusCode, response);
+            return;
+        }
+        respondJson(socket, 404, {{"success", false}, {"reason", "not_found"}});
+        return;
+    }
+
     const bool headOnly = request.method == "HEAD";
+    if (path == "/api/throwables/state") {
+        if (!throwablesEngine_) {
+            reject(socket, 503, "throwables_unavailable");
+            return;
+        }
+        respondJson(socket, 200, throwablesEngine_->publicState(), headOnly);
+        return;
+    }
+    if (path == "/api/throwables/items") {
+        if (!throwablesEngine_) {
+            reject(socket, 503, "throwables_unavailable");
+            return;
+        }
+        const QString enabled = QUrlQuery(url).queryItemValue("enabled");
+        respondJson(socket, 200, {
+            {"success", true},
+            {"items", throwablesEngine_->listItems(enabled == "true" || enabled == "1")}
+        }, headOnly);
+        return;
+    }
+    if (path == "/api/throwables/stream") {
+        if (!throwablesEngine_) {
+            reject(socket, 503, "throwables_unavailable");
+            return;
+        }
+        if (headOnly) {
+            respondJson(socket, 405, {
+                {"success", false}, {"reason", "method_not_allowed"}
+            }, true);
+        } else {
+            openThrowablesEventStream(socket);
+        }
+        return;
+    }
     if (path == "/api/config") {
         serveConfig(socket, {}, true, headOnly);
         return;
@@ -1915,10 +2055,72 @@ void LocalCompatibilityServer::publishMediaShareState()
     }
 }
 
+void LocalCompatibilityServer::publishThrowablesState()
+{
+    if (!throwablesEngine_) {
+        return;
+    }
+    const auto clients = throwablesEventStreams_.values();
+    for (QTcpSocket *socket : clients) {
+        if (!socket || socket->state() != QAbstractSocket::ConnectedState) {
+            throwablesEventStreams_.remove(socket);
+            continue;
+        }
+        if (socket->bytesToWrite() > kMaximumQueuedSseBytes) {
+            socket->disconnectFromHost();
+            continue;
+        }
+        sendSse(socket, "throwable-state", throwablesEngine_->publicState());
+    }
+}
+
+void LocalCompatibilityServer::publishThrowablesSettings(const QVariantMap &settings)
+{
+    const auto clients = throwablesEventStreams_.values();
+    for (QTcpSocket *socket : clients) {
+        if (!socket || socket->state() != QAbstractSocket::ConnectedState) {
+            throwablesEventStreams_.remove(socket);
+            continue;
+        }
+        if (socket->bytesToWrite() > kMaximumQueuedSseBytes) {
+            socket->disconnectFromHost();
+            continue;
+        }
+        sendSse(socket, "throwable-settings", settings);
+    }
+}
+
+void LocalCompatibilityServer::openThrowablesEventStream(QTcpSocket *socket)
+{
+    if (eventStreams_.size() + chatEventStreams_.size() +
+            mediaShareEventStreams_.size() + throwablesEventStreams_.size() >=
+        kMaximumEventStreams) {
+        respondJson(socket, 503, {
+            {"success", false},
+            {"reason", "too_many_throwable_event_streams"}
+        });
+        return;
+    }
+    throwablesEventStreams_.insert(socket);
+    socket->write(
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/event-stream; charset=utf-8\r\n"
+        "Cache-Control: no-cache, no-transform\r\n"
+        "Connection: keep-alive\r\n"
+        "X-Accel-Buffering: no\r\n"
+        "X-Content-Type-Options: nosniff\r\n\r\n");
+    socket->flush();
+    sendSse(socket, "throwable-init", {
+        {"settings", throwablesEngine_->settings()},
+        {"queue", throwablesEngine_->publicState().value("queue")}
+    });
+}
+
 void LocalCompatibilityServer::openChatEventStream(QTcpSocket *socket)
 {
     if (eventStreams_.size() + chatEventStreams_.size() +
-            mediaShareEventStreams_.size() >= kMaximumEventStreams) {
+            mediaShareEventStreams_.size() + throwablesEventStreams_.size() >=
+        kMaximumEventStreams) {
         respondJson(socket, 503, {
             {"success", false},
             {"reason", "too_many_chat_event_streams"}
@@ -1950,7 +2152,8 @@ void LocalCompatibilityServer::openMediaShareEventStream(QTcpSocket *socket)
         return;
     }
     if (eventStreams_.size() + chatEventStreams_.size() +
-            mediaShareEventStreams_.size() >= kMaximumEventStreams) {
+            mediaShareEventStreams_.size() + throwablesEventStreams_.size() >=
+        kMaximumEventStreams) {
         respondJson(socket, 503, {
             {"success", false},
             {"reason", "too_many_mediashare_event_streams"}
@@ -2249,7 +2452,8 @@ void LocalCompatibilityServer::openEventStream(QTcpSocket *socket, const QUrl &u
         return;
     }
     if (eventStreams_.size() + chatEventStreams_.size() +
-            mediaShareEventStreams_.size() >= kMaximumEventStreams) {
+            mediaShareEventStreams_.size() + throwablesEventStreams_.size() >=
+        kMaximumEventStreams) {
         respondJson(socket, 503, {
             {"success", false},
             {"reason", "too_many_event_streams"}
@@ -2300,6 +2504,9 @@ QVariantMap LocalCompatibilityServer::currentOverlayState() const
     }
     if (mediaShareEngine_) {
         state.insert("mediaShare", mediaShareEngine_->publicState());
+    }
+    if (throwablesEngine_) {
+        state.insert("throwables", throwablesEngine_->publicState());
     }
     return state;
 }
@@ -2353,6 +2560,7 @@ void LocalCompatibilityServer::sendHeartbeat()
     QSet<QTcpSocket *> activeStreams = eventStreams_;
     activeStreams.unite(chatEventStreams_);
     activeStreams.unite(mediaShareEventStreams_);
+    activeStreams.unite(throwablesEventStreams_);
     const auto clients = activeStreams.values();
     for (QTcpSocket *socket : clients) {
         if (socket && socket->state() == QAbstractSocket::ConnectedState) {
@@ -2361,6 +2569,7 @@ void LocalCompatibilityServer::sendHeartbeat()
             eventStreams_.remove(socket);
             chatEventStreams_.remove(socket);
             mediaShareEventStreams_.remove(socket);
+            throwablesEventStreams_.remove(socket);
         }
     }
 }

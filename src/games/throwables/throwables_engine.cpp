@@ -1,0 +1,572 @@
+#include "games/throwables/throwables_engine.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaType>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSet>
+#include <QStringList>
+#include <QtMath>
+
+#include <algorithm>
+#include <cmath>
+
+namespace jule::games {
+namespace {
+
+constexpr qint64 kMaximumStoreBytes = 1024 * 1024;
+const QStringList kThrowAnimations = {
+    "arc", "arc-heavy", "spin-fast", "lob-soft", "fast-line",
+    "wobble", "flop-spin", "float-grace", "sky-strike"
+};
+const QStringList kImpactAnimations = {
+    "explosion", "slap-shake", "splat-red", "egg-crack", "cream-stick",
+    "rock-smash", "stink-splat", "fish-slap", "petal-shower",
+    "lightning-bolt", "splat"
+};
+const QStringList kSoundEffects = {
+    "explosion", "slap", "splat", "crack", "cream",
+    "thud", "squish", "wet-slap", "sparkle", "thunder"
+};
+
+QVariantMap defaultSettings()
+{
+    return {
+        {"enabled", true},
+        {"overlayEnabled", true},
+        {"showInMainOverlay", true},
+        {"layoutMode", "auto"},
+        {"overlayPosition", "full"},
+        {"overlayScale", 1.0},
+        {"volume", 0.8},
+        {"muted", false},
+        {"maxQueueSize", 50},
+        {"maxConcurrent", 4},
+        {"userRateLimitMs", 1500},
+        {"showSenderBadge", true},
+        {"showTargetBadge", true},
+        {"allowSamePlatformWithoutPrefix", true}
+    };
+}
+
+QVariantMap defaultItem(const QString &id, const QString &name, const QString &icon,
+                        int price, const QString &throwAnimation,
+                        const QString &impactAnimation, const QString &soundEffect,
+                        int duration, int cooldown, int order, const QString &description)
+{
+    return {
+        {"id", id}, {"name", name}, {"icon", icon}, {"price", price},
+        {"throwAnimation", throwAnimation}, {"impactAnimation", impactAnimation},
+        {"soundEffect", soundEffect}, {"durationMs", duration},
+        {"cooldownMs", cooldown}, {"enabled", true}, {"sortOrder", order},
+        {"isDefault", true}, {"description", description}
+    };
+}
+
+QVariantList defaultItems()
+{
+    return {
+        defaultItem("bom", "Bom", "💣", 200, "arc-heavy", "explosion", "explosion",
+                    2400, 12000, 1, "Ledakan dahsyat dengan gelombang kejut pada target."),
+        defaultItem("sandal", "Sandal", "🩴", 50, "spin-fast", "slap-shake", "slap",
+                    1800, 5000, 2, "Sandal legendaris terbang berputar mengenai target."),
+        defaultItem("tomat", "Tomat", "🍅", 60, "arc", "splat-red", "splat",
+                    1900, 5000, 3, "Tomat matang pecah berceceran di target."),
+        defaultItem("telur", "Telur", "🥚", 75, "arc", "egg-crack", "crack",
+                    2000, 6000, 4, "Telur mentah pecah tepat di wajah target."),
+        defaultItem("kue", "Kue", "🎂", 120, "lob-soft", "cream-stick", "cream",
+                    2300, 8000, 5, "Kue tart menempel penuh krim di wajah target."),
+        defaultItem("batu", "Batu", "🧱", 100, "fast-line", "rock-smash", "thud",
+                    1700, 7000, 6, "Batu bata terlempar cepat dengan benturan keras."),
+        defaultItem("kotoran", "Kotoran", "💩", 90, "wobble", "stink-splat", "squish",
+                    2200, 8000, 7, "Lemparan komedi dengan efek awan bau dan kilau lalat."),
+        defaultItem("ikan", "Ikan", "🐟", 80, "flop-spin", "fish-slap", "wet-slap",
+                    1900, 6000, 8, "Ikan segar terbang menampar target dengan cipratan air."),
+        defaultItem("mawar", "Mawar", "🌹", 40, "float-grace", "petal-shower", "sparkle",
+                    2500, 4000, 9, "Hadiah mawar romantis dengan hujan kelopak merah."),
+        defaultItem("petir", "Petir", "⚡", 300, "sky-strike", "lightning-bolt", "thunder",
+                    2200, 15000, 10, "Sambaran petir menyala dari langit menghantam target.")
+    };
+}
+
+bool safeInteger(const QVariant &value, int minimum, int maximum, int &result)
+{
+    bool ok = false;
+    const double parsed = value.toDouble(&ok);
+    if (!ok || !std::isfinite(parsed) || std::floor(parsed) != parsed ||
+        parsed < minimum || parsed > maximum) {
+        return false;
+    }
+    result = static_cast<int>(parsed);
+    return true;
+}
+
+} // namespace
+
+ThrowablesEngine::ThrowablesEngine(QString filePath, QObject *parent)
+    : QObject(parent), filePath_(std::move(filePath)),
+      items_(defaultItems()), settings_(defaultSettings())
+{
+    load();
+}
+
+QVariantMap ThrowablesEngine::publicState() const
+{
+    return {
+        {"success", true},
+        {"settings", settings_},
+        {"items", listItems()},
+        {"queue", QVariantMap{
+            {"maxQueueSize", settings_.value("maxQueueSize")},
+            {"maxConcurrent", settings_.value("maxConcurrent")},
+            {"queuedCount", 0}, {"activeCount", 0},
+            {"processedCount", 0}, {"droppedCount", 0}
+        }},
+        {"storageAvailable", storageError_.isEmpty()},
+        {"storageError", storageError_},
+        {"recentDispatches", QVariantList{}},
+        {"options", QVariantMap{
+            {"throwAnimations", kThrowAnimations},
+            {"impactAnimations", kImpactAnimations},
+            {"soundEffects", kSoundEffects}
+        }}
+    };
+}
+
+QVariantList ThrowablesEngine::listItems(bool enabledOnly) const
+{
+    QVariantList result;
+    for (const QVariant &entry : items_) {
+        const QVariantMap item = entry.toMap();
+        if (!enabledOnly || item.value("enabled").toBool()) {
+            result.push_back(item);
+        }
+    }
+    std::sort(result.begin(), result.end(), [](const QVariant &left, const QVariant &right) {
+        const QVariantMap a = left.toMap();
+        const QVariantMap b = right.toMap();
+        const int orderA = a.value("sortOrder").toInt();
+        const int orderB = b.value("sortOrder").toInt();
+        return orderA == orderB
+            ? a.value("id").toString() < b.value("id").toString()
+            : orderA < orderB;
+    });
+    return result;
+}
+
+QVariantMap ThrowablesEngine::settings() const
+{
+    return settings_;
+}
+
+QString ThrowablesEngine::storageError() const
+{
+    return storageError_;
+}
+
+QVariantMap ThrowablesEngine::validateItem(
+    const QVariantMap &input, const QVariantMap *existing, QString &reason) const
+{
+    QString id = existing ? existing->value("id").toString()
+                          : input.value("id", input.value("name")).toString()
+                                .trimmed().toLower();
+    id.replace(QRegularExpression("[^a-z0-9_-]+"), "-");
+    while (id.startsWith('-')) id.remove(0, 1);
+    while (id.endsWith('-')) id.chop(1);
+    id = id.left(32);
+    if (id.size() < 2) {
+        reason = "invalid_item_id";
+        return {};
+    }
+
+    const QString name = input.value("name", existing ? existing->value("name") : QVariant())
+                             .toString().trimmed();
+    const QString icon = input.value("icon", existing ? existing->value("icon") : QVariant("🎯"))
+                             .toString().trimmed();
+    if (name.isEmpty() || name.size() > 40) {
+        reason = "invalid_item_name";
+        return {};
+    }
+    if (icon.isEmpty() || icon.size() > 16) {
+        reason = "invalid_item_icon";
+        return {};
+    }
+
+    int price = 50;
+    int duration = 2000;
+    int cooldown = 5000;
+    int sortOrder = items_.size() + 1;
+    if (existing) {
+        price = existing->value("price").toInt();
+        duration = existing->value("durationMs").toInt();
+        cooldown = existing->value("cooldownMs").toInt();
+        sortOrder = existing->value("sortOrder").toInt();
+    }
+    if (input.contains("price") && !safeInteger(input.value("price"), 0, 1000000, price)) {
+        reason = "invalid_item_price";
+        return {};
+    }
+    if (input.contains("durationMs") &&
+        !safeInteger(input.value("durationMs"), 600, 12000, duration)) {
+        reason = "invalid_duration_ms";
+        return {};
+    }
+    if (input.contains("cooldownMs") &&
+        !safeInteger(input.value("cooldownMs"), 0, 600000, cooldown)) {
+        reason = "invalid_cooldown_ms";
+        return {};
+    }
+    if (input.contains("sortOrder") &&
+        !safeInteger(input.value("sortOrder"), -100000, 100000, sortOrder)) {
+        reason = "invalid_sort_order";
+        return {};
+    }
+
+    const QString throwAnimation = input.value(
+        "throwAnimation", existing ? existing->value("throwAnimation") : QVariant("arc"))
+                                      .toString();
+    const QString impactAnimation = input.value(
+        "impactAnimation", existing ? existing->value("impactAnimation") : QVariant("splat"))
+                                       .toString();
+    const QString soundEffect = input.value(
+        "soundEffect", existing ? existing->value("soundEffect") : QVariant("slap"))
+                                   .toString();
+    if (!kThrowAnimations.contains(throwAnimation)) {
+        reason = "invalid_throw_animation";
+        return {};
+    }
+    if (!kImpactAnimations.contains(impactAnimation)) {
+        reason = "invalid_impact_animation";
+        return {};
+    }
+    if (!kSoundEffects.contains(soundEffect)) {
+        reason = "invalid_sound_effect";
+        return {};
+    }
+    if (input.contains("enabled") && input.value("enabled").metaType().id() != QMetaType::Bool) {
+        reason = "invalid_enabled";
+        return {};
+    }
+
+    return {
+        {"id", id}, {"name", name}, {"icon", icon}, {"price", price},
+        {"throwAnimation", throwAnimation}, {"impactAnimation", impactAnimation},
+        {"soundEffect", soundEffect}, {"durationMs", duration},
+        {"cooldownMs", cooldown},
+        {"enabled", input.contains("enabled")
+                ? input.value("enabled").toBool()
+                : (existing ? existing->value("enabled").toBool() : true)},
+        {"sortOrder", sortOrder},
+        {"isDefault", existing ? existing->value("isDefault").toBool() : false},
+        {"description", input.value(
+            "description", existing ? existing->value("description") : QVariant())
+                            .toString().trimmed().left(200)}
+    };
+}
+
+bool ThrowablesEngine::load()
+{
+    const QFileInfo info(filePath_);
+    if (!info.exists()) {
+        return save();
+    }
+    if (info.size() > kMaximumStoreBytes) {
+        storageError_ = "Throwables store exceeds the 1 MiB size limit.";
+        emit persistenceError(storageError_);
+        return false;
+    }
+
+    QFile file(filePath_);
+    if (!file.open(QIODevice::ReadOnly)) {
+        storageError_ = file.errorString();
+        emit persistenceError(storageError_);
+        return false;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    const QJsonObject root = document.object();
+    if (parseError.error != QJsonParseError::NoError || !document.isObject() ||
+        root.value("version").toInt() != 1 || !root.value("items").isArray() ||
+        !root.value("settings").isObject()) {
+        storageError_ = QStringLiteral("Invalid Throwables store: %1")
+                            .arg(parseError.errorString());
+        emit persistenceError(storageError_);
+        return false;
+    }
+
+    QVariantList loadedItems;
+    QSet<QString> loadedIds;
+    for (const QJsonValue &value : root.value("items").toArray()) {
+        if (!value.isObject()) {
+            storageError_ = "Invalid item in Throwables store.";
+            emit persistenceError(storageError_);
+            return false;
+        }
+        QString reason;
+        const QVariantMap sourceItem = value.toObject().toVariantMap();
+        const QVariantMap item = validateItem(sourceItem, nullptr, reason);
+        if (item.isEmpty()) {
+            storageError_ = QStringLiteral("Invalid stored Throwables item: %1").arg(reason);
+            emit persistenceError(storageError_);
+            return false;
+        }
+        const QString itemId = item.value("id").toString();
+        if (loadedIds.contains(itemId)) {
+            storageError_ = QStringLiteral("Duplicate Throwables item ID: %1").arg(itemId);
+            emit persistenceError(storageError_);
+            return false;
+        }
+        loadedIds.insert(itemId);
+        QVariantMap restoredItem = item;
+        if (sourceItem.contains("isDefault")) {
+            if (sourceItem.value("isDefault").metaType().id() != QMetaType::Bool) {
+                storageError_ = "Invalid isDefault value in Throwables store.";
+                emit persistenceError(storageError_);
+                return false;
+            }
+            restoredItem.insert("isDefault", sourceItem.value("isDefault"));
+        }
+        loadedItems.push_back(restoredItem);
+    }
+    const bool reseedDefaults = loadedItems.isEmpty();
+    items_ = reseedDefaults ? defaultItems() : loadedItems;
+    settings_ = defaultSettings();
+    const QVariantMap storedSettings = root.value("settings").toObject().toVariantMap();
+    const QStringList booleanKeys = {
+        "enabled", "overlayEnabled", "showInMainOverlay", "muted",
+        "showSenderBadge", "showTargetBadge", "allowSamePlatformWithoutPrefix"
+    };
+    for (const QString &key : booleanKeys) {
+        if (storedSettings.contains(key)) {
+            if (storedSettings.value(key).metaType().id() != QMetaType::Bool) {
+                storageError_ = QStringLiteral("Invalid stored Throwables setting: %1").arg(key);
+                emit persistenceError(storageError_);
+                return false;
+            }
+            settings_.insert(key, storedSettings.value(key));
+        }
+    }
+    for (const auto &setting : {
+             QPair<QString, QStringList>{"layoutMode", {"auto", "16:9", "9:16"}},
+             QPair<QString, QStringList>{"overlayPosition", {"full", "top", "bottom"}}}) {
+        if (storedSettings.contains(setting.first)) {
+            const QString value = storedSettings.value(setting.first).toString();
+            if (!setting.second.contains(value)) {
+                storageError_ = QStringLiteral("Invalid stored Throwables setting: %1")
+                                    .arg(setting.first);
+                emit persistenceError(storageError_);
+                return false;
+            }
+            settings_.insert(setting.first, value);
+        }
+    }
+    for (const auto &setting : {
+             QPair<QString, QPair<double, double>>{"overlayScale", {0.5, 1.8}},
+             QPair<QString, QPair<double, double>>{"volume", {0.0, 1.0}}}) {
+        if (storedSettings.contains(setting.first)) {
+            bool ok = false;
+            const double value = storedSettings.value(setting.first).toDouble(&ok);
+            if (!ok || value < setting.second.first || value > setting.second.second) {
+                storageError_ = QStringLiteral("Invalid stored Throwables setting: %1")
+                                    .arg(setting.first);
+                emit persistenceError(storageError_);
+                return false;
+            }
+            settings_.insert(setting.first, value);
+        }
+    }
+    for (const auto &setting : {
+             QPair<QString, QPair<int, int>>{"maxQueueSize", {5, 500}},
+             QPair<QString, QPair<int, int>>{"maxConcurrent", {1, 16}},
+             QPair<QString, QPair<int, int>>{"userRateLimitMs", {0, 30000}}}) {
+        if (storedSettings.contains(setting.first)) {
+            int value = 0;
+            if (!safeInteger(storedSettings.value(setting.first),
+                             setting.second.first, setting.second.second, value)) {
+                storageError_ = QStringLiteral("Invalid stored Throwables setting: %1")
+                                    .arg(setting.first);
+                emit persistenceError(storageError_);
+                return false;
+            }
+            settings_.insert(setting.first, value);
+        }
+    }
+    return reseedDefaults ? save() : true;
+}
+
+bool ThrowablesEngine::save()
+{
+    if (!storageError_.isEmpty()) {
+        emit persistenceError(storageError_);
+        return false;
+    }
+    if (!QDir().mkpath(QFileInfo(filePath_).absolutePath())) {
+        storageError_ = "Cannot create Throwables data directory.";
+        emit persistenceError(storageError_);
+        return false;
+    }
+
+    QJsonObject root;
+    root.insert("version", 1);
+    root.insert("items", QJsonArray::fromVariantList(items_));
+    root.insert("settings", QJsonObject::fromVariantMap(settings_));
+    const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (bytes.size() > kMaximumStoreBytes) {
+        storageError_ = "Throwables store exceeds the 1 MiB size limit.";
+        emit persistenceError(storageError_);
+        return false;
+    }
+    QSaveFile file(filePath_);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
+        !file.commit()) {
+        storageError_ = file.errorString();
+        emit persistenceError(storageError_);
+        return false;
+    }
+    return true;
+}
+
+bool ThrowablesEngine::persistMutation()
+{
+    if (!save()) {
+        return false;
+    }
+    emit stateChanged();
+    return true;
+}
+
+ThrowablesResult ThrowablesEngine::createItem(const QVariantMap &input)
+{
+    QString reason;
+    const QVariantMap item = validateItem(input, nullptr, reason);
+    if (item.isEmpty()) return {false, 400, reason, {}};
+    for (const QVariant &existing : items_) {
+        if (existing.toMap().value("id") == item.value("id")) {
+            return {false, 409, "item_already_exists", {}};
+        }
+    }
+    items_.push_back(item);
+    if (!persistMutation()) {
+        items_.removeLast();
+        return {false, 500, "persistence_failed", {}};
+    }
+    return {true, 201, {}, {{"item", item}}};
+}
+
+ThrowablesResult ThrowablesEngine::updateItem(const QString &id, const QVariantMap &input)
+{
+    for (qsizetype index = 0; index < items_.size(); ++index) {
+        const QVariantMap existing = items_.at(index).toMap();
+        if (existing.value("id").toString() != id) continue;
+        QString reason;
+        const QVariantMap item = validateItem(input, &existing, reason);
+        if (item.isEmpty()) return {false, 400, reason, {}};
+        items_[index] = item;
+        if (!persistMutation()) {
+            items_[index] = existing;
+            return {false, 500, "persistence_failed", {}};
+        }
+        return {true, 200, {}, {{"item", item}}};
+    }
+    return {false, 404, "item_not_found", {}};
+}
+
+ThrowablesResult ThrowablesEngine::deleteItem(const QString &id)
+{
+    for (qsizetype index = 0; index < items_.size(); ++index) {
+        const QVariantMap item = items_.at(index).toMap();
+        if (item.value("id").toString() != id) continue;
+        items_.removeAt(index);
+        if (!persistMutation()) {
+            items_.insert(index, item);
+            return {false, 500, "persistence_failed", {}};
+        }
+        return {true, 200, {}, {{"id", id}}};
+    }
+    return {false, 404, "item_not_found", {}};
+}
+
+ThrowablesResult ThrowablesEngine::resetItems()
+{
+    const QVariantList previous = items_;
+    items_ = defaultItems();
+    if (!persistMutation()) {
+        items_ = previous;
+        return {false, 500, "persistence_failed", {}};
+    }
+    return {true, 200, {}, {{"items", listItems()}}};
+}
+
+ThrowablesResult ThrowablesEngine::saveSettings(const QVariantMap &patch)
+{
+    QVariantMap next = settings_;
+    const QStringList boolKeys = {
+        "enabled", "overlayEnabled", "showInMainOverlay", "muted",
+        "showSenderBadge", "showTargetBadge", "allowSamePlatformWithoutPrefix"
+    };
+    for (const QString &key : boolKeys) {
+        if (patch.contains(key)) {
+            if (patch.value(key).metaType().id() != QMetaType::Bool) {
+                return {false, 400, QStringLiteral("invalid_%1").arg(key), {}};
+            }
+            next.insert(key, patch.value(key));
+        }
+    }
+    if (patch.contains("layoutMode")) {
+        const QString value = patch.value("layoutMode").toString();
+        if (!QStringList{"auto", "16:9", "9:16"}.contains(value))
+            return {false, 400, "invalid_layoutMode", {}};
+        next.insert("layoutMode", value);
+    }
+    if (patch.contains("overlayPosition")) {
+        const QString value = patch.value("overlayPosition").toString();
+        if (!QStringList{"full", "top", "bottom"}.contains(value))
+            return {false, 400, "invalid_overlayPosition", {}};
+        next.insert("overlayPosition", value);
+    }
+    if (patch.contains("overlayScale")) {
+        bool ok = false;
+        const double value = patch.value("overlayScale").toDouble(&ok);
+        if (!ok || value < 0.5 || value > 1.8)
+            return {false, 400, "invalid_overlayScale", {}};
+        next.insert("overlayScale", qRound(value * 100.0) / 100.0);
+    }
+    if (patch.contains("volume")) {
+        bool ok = false;
+        const double value = patch.value("volume").toDouble(&ok);
+        if (!ok || value < 0.0 || value > 1.0)
+            return {false, 400, "invalid_volume", {}};
+        next.insert("volume", qRound(value * 100.0) / 100.0);
+    }
+    const QList<QPair<QString, QPair<int, int>>> integerSettings = {
+        {"maxQueueSize", {5, 500}},
+        {"maxConcurrent", {1, 16}},
+        {"userRateLimitMs", {0, 30000}}
+    };
+    for (const auto &setting : integerSettings) {
+        if (!patch.contains(setting.first)) continue;
+        int value = 0;
+        if (!safeInteger(patch.value(setting.first), setting.second.first,
+                         setting.second.second, value)) {
+            return {false, 400, QStringLiteral("invalid_%1").arg(setting.first), {}};
+        }
+        next.insert(setting.first, value);
+    }
+
+    const QVariantMap previous = settings_;
+    settings_ = next;
+    if (!save()) {
+        settings_ = previous;
+        return {false, 500, "persistence_failed", {}};
+    }
+    emit stateChanged();
+    emit settingsChanged(settings_);
+    return {true, 200, {}, {{"settings", settings_}}};
+}
+
+} // namespace jule::games

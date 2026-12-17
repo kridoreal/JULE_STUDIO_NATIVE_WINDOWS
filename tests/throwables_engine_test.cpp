@@ -1,0 +1,149 @@
+#include "games/throwables/throwables_engine.h"
+
+#include <QFile>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QtTest>
+
+class ThrowablesEngineTest final : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void loadsDefaultCatalogAndFiltersDisabledItems();
+    void itemChangesPersistAndValidate();
+    void settingsChangesPersistAndRejectInvalidValues();
+    void emptyCatalogReseedsDefaultsAndPreservesSettings();
+    void malformedStoreIsPreservedAndBlocksMutation();
+};
+
+void ThrowablesEngineTest::loadsDefaultCatalogAndFiltersDisabledItems()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::games::ThrowablesEngine engine(directory.filePath("throwables.json"));
+
+    QCOMPARE(engine.listItems().size(), 10);
+    QCOMPARE(engine.listItems().first().toMap().value("id").toString(), QString("bom"));
+    QCOMPARE(engine.listItems().first().toMap().value("isDefault").toBool(), true);
+    QCOMPARE(engine.listItems(true).size(), 10);
+    QVERIFY(engine.publicState().value("storageAvailable").toBool());
+}
+
+void ThrowablesEngineTest::itemChangesPersistAndValidate()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString filePath = directory.filePath("throwables.json");
+    QString createdId;
+    {
+        jule::games::ThrowablesEngine engine(filePath);
+        const auto created = engine.createItem({
+            {"id", "snowball"},
+            {"name", "Snowball"},
+            {"icon", "❄"},
+            {"price", 25},
+            {"durationMs", 2100},
+            {"cooldownMs", 500},
+            {"throwAnimation", "arc"},
+            {"impactAnimation", "splat"},
+            {"soundEffect", "slap"},
+            {"enabled", true}
+        });
+        QVERIFY2(created.success, qPrintable(created.reason));
+        createdId = created.value.value("item").toMap().value("id").toString();
+        QCOMPARE(createdId, QString("snowball"));
+
+        const auto duplicate = engine.createItem({
+            {"id", "snowball"}, {"name", "Duplicate"}
+        });
+        QVERIFY(!duplicate.success);
+        QCOMPARE(duplicate.statusCode, 409);
+
+        const auto invalid = engine.updateItem("snowball", {{"price", -1}});
+        QVERIFY(!invalid.success);
+        QCOMPARE(invalid.reason, QString("invalid_item_price"));
+        const auto invalidAnimation = engine.createItem({
+            {"id", "bad-animation"}, {"name", "Invalid"},
+            {"throwAnimation", "remote-script"}
+        });
+        QVERIFY(!invalidAnimation.success);
+        QCOMPARE(invalidAnimation.reason, QString("invalid_throw_animation"));
+
+        const auto updated = engine.updateItem("snowball", {
+            {"name", "Ice Ball"}, {"price", 30}, {"enabled", false}
+        });
+        QVERIFY(updated.success);
+        QCOMPARE(engine.listItems(true).size(), 10);
+        QVERIFY(engine.deleteItem("snowball").success);
+    }
+
+    jule::games::ThrowablesEngine restored(filePath);
+    QCOMPARE(restored.listItems().size(), 10);
+    QCOMPARE(restored.listItems().first().toMap().value("isDefault").toBool(), true);
+}
+
+void ThrowablesEngineTest::settingsChangesPersistAndRejectInvalidValues()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString filePath = directory.filePath("throwables.json");
+    {
+        jule::games::ThrowablesEngine engine(filePath);
+        const auto invalid = engine.saveSettings({{"volume", 1.1}});
+        QVERIFY(!invalid.success);
+        QCOMPARE(invalid.reason, QString("invalid_volume"));
+
+        const auto saved = engine.saveSettings({
+            {"enabled", false}, {"volume", 0.35}, {"maxConcurrent", 8},
+            {"layoutMode", "9:16"}
+        });
+        QVERIFY(saved.success);
+    }
+    jule::games::ThrowablesEngine restored(filePath);
+    QCOMPARE(restored.settings().value("enabled").toBool(), false);
+    QCOMPARE(restored.settings().value("volume").toDouble(), 0.35);
+    QCOMPARE(restored.settings().value("maxConcurrent").toInt(), 8);
+}
+
+void ThrowablesEngineTest::emptyCatalogReseedsDefaultsAndPreservesSettings()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString filePath = directory.filePath("throwables.json");
+    {
+        jule::games::ThrowablesEngine engine(filePath);
+        QVERIFY(engine.saveSettings({{"enabled", false}}).success);
+        const QVariantList items = engine.listItems();
+        for (const QVariant &entry : items) {
+            QVERIFY(engine.deleteItem(entry.toMap().value("id").toString()).success);
+        }
+        QVERIFY(engine.listItems().isEmpty());
+    }
+
+    jule::games::ThrowablesEngine restored(filePath);
+    QCOMPARE(restored.listItems().size(), 10);
+    QCOMPARE(restored.settings().value("enabled").toBool(), false);
+}
+
+void ThrowablesEngineTest::malformedStoreIsPreservedAndBlocksMutation()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath("throwables.json");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray corrupted = R"({"version":99,"items":[],"settings":{}})";
+    QCOMPARE(file.write(corrupted), qint64(corrupted.size()));
+    file.close();
+
+    jule::games::ThrowablesEngine engine(path);
+    QVERIFY(!engine.storageError().isEmpty());
+    QVERIFY(!engine.createItem({{"id", "new"}, {"name", "New"}}).success);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), corrupted);
+}
+
+QTEST_GUILESS_MAIN(ThrowablesEngineTest)
+
+#include "throwables_engine_test.moc"

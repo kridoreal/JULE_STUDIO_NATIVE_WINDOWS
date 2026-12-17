@@ -72,7 +72,7 @@ QByteArray requestFor(
     if (!origin.isEmpty()) {
         request += "Origin: " + origin + "\r\n";
     }
-    if (method == "POST") {
+    if (method == "POST" || method == "PUT") {
         request += "Content-Type: application/json\r\n";
         request += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
     }
@@ -97,6 +97,7 @@ private slots:
     void servesHealthAndOverlayAssets();
     void exposesLabirinStateAndActions();
     void servesMediaShareQueueActions();
+    void servesThrowablesCatalogAndSettings();
     void rejectsCrossOriginActions();
     void rejectsTraversalPaths();
     void acceptsFragmentedLargeRequestBodies();
@@ -283,6 +284,112 @@ void LocalCompatibilityServerTest::servesMediaShareQueueActions()
             "/api/mediashare/submit",
             R"({"url":"https://127.0.0.1/private","username":"viewer-two","durationSeconds":20})"));
     QVERIFY(invalid.startsWith("HTTP/1.1 400 Bad Request"));
+}
+
+void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::games::ThrowablesEngine throwablesEngine(
+        directory.filePath("throwables.json"));
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    server.setThrowablesEngine(&throwablesEngine);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray list = sendRequest(
+        server.port(), requestFor(server.port(), "GET", "/api/throwables/items"));
+    QVERIFY(list.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(list)).object()
+        .value("items").toArray().size(), 10);
+
+    const QByteArray created = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/throwables/items",
+            R"({"id":"bola-salju","name":"Bola Salju","icon":"snow","price":20})"));
+    QVERIFY(created.startsWith("HTTP/1.1 201 Created"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(created)).object()
+        .value("item").toObject().value("id").toString(), QString("bola-salju"));
+
+    const QByteArray updated = sendRequest(
+        server.port(),
+        requestFor(server.port(), "PUT", "/api/throwables/items/bola-salju",
+            R"({"name":"Bola Es","enabled":false})"));
+    QVERIFY(updated.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(updated)).object()
+        .value("item").toObject().value("name").toString(), QString("Bola Es"));
+
+    const QByteArray enabled = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/throwables/items?enabled=1"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(enabled)).object()
+        .value("items").toArray().size(), 10);
+
+    QTcpSocket eventStream;
+    eventStream.connectToHost(QHostAddress::LocalHost, server.port());
+    QElapsedTimer connectTimer;
+    connectTimer.start();
+    while (eventStream.state() != QAbstractSocket::ConnectedState &&
+           connectTimer.elapsed() < 2000) {
+        QCoreApplication::processEvents();
+        QTest::qWait(1);
+    }
+    QVERIFY(eventStream.state() == QAbstractSocket::ConnectedState);
+    const QByteArray streamRequest =
+        requestFor(server.port(), "GET", "/api/throwables/stream");
+    QCOMPARE(eventStream.write(streamRequest), qint64(streamRequest.size()));
+    QByteArray streamData;
+    QElapsedTimer streamTimer;
+    streamTimer.start();
+    while (!streamData.contains("event: throwable-init") &&
+           streamTimer.elapsed() < 2000) {
+        QCoreApplication::processEvents();
+        QTest::qWait(1);
+        streamData += eventStream.readAll();
+    }
+    QVERIFY(streamData.contains("event: throwable-init"));
+
+    const QByteArray settings = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/throwables/settings",
+            R"({"enabled":false,"volume":0.5})"));
+    QVERIFY(settings.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(settings)).object()
+        .value("settings").toObject().value("enabled").toBool(), false);
+    streamTimer.restart();
+    while (!streamData.contains("event: throwable-settings") &&
+           streamTimer.elapsed() < 2000) {
+        QCoreApplication::processEvents();
+        QTest::qWait(1);
+        streamData += eventStream.readAll();
+    }
+    QVERIFY(streamData.contains("event: throwable-settings"));
+    eventStream.disconnectFromHost();
+
+    const QByteArray removed = sendRequest(
+        server.port(),
+        requestFor(server.port(), "DELETE", "/api/throwables/items/bola-salju"));
+    QVERIFY(removed.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray reset = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/throwables/items/reset"));
+    QVERIFY(reset.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(reset)).object()
+        .value("items").toArray().size(), 10);
+
+    const QByteArray state = sendRequest(
+        server.port(), requestFor(server.port(), "GET", "/api/throwables/state"));
+    QVERIFY(state.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(QJsonDocument::fromJson(responseBody(state)).object()
+        .value("storageAvailable").toBool());
+
+    const QByteArray crossOriginUpdate = sendRequest(
+        server.port(),
+        requestFor(server.port(), "PUT", "/api/throwables/items/bom",
+                   R"({"name":"Changed"})", "http://attacker.example"));
+    QVERIFY(crossOriginUpdate.startsWith("HTTP/1.1 403 Forbidden"));
+    QCOMPARE(throwablesEngine.listItems().first().toMap().value("name").toString(),
+             QString("Bom"));
 }
 
 void LocalCompatibilityServerTest::rejectsCrossOriginActions()

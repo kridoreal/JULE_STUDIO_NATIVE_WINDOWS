@@ -6,6 +6,7 @@
 #include "games/mediashare/media_share_engine.h"
 #include "games/quiz/quiz_engine.h"
 #include "games/siapa/siapa_engine.h"
+#include "games/throwables/throwables_engine.h"
 #include "games/voting/voting_engine.h"
 #include "settings_store.h"
 
@@ -46,6 +47,7 @@ public:
     void setQuizEngine(games::QuizEngine *quizEngine);
     void setVotingEngine(games::VotingEngine *votingEngine);
     void setMediaShareEngine(games::MediaShareEngine *mediaShareEngine);
+    void setThrowablesEngine(games::ThrowablesEngine *throwablesEngine);
 
 private:
     struct HttpRequest
@@ -82,6 +84,9 @@ private:
     void serveMediaShareRemove(QTcpSocket *socket, const QString &id);
     void openMediaShareEventStream(QTcpSocket *socket);
     void publishMediaShareState();
+    void openThrowablesEventStream(QTcpSocket *socket);
+    void publishThrowablesState();
+    void publishThrowablesSettings(const QVariantMap &settings);
     void openChatEventStream(QTcpSocket *socket);
     QVariantList recentChatMessages(int limit) const;
     void publishChatEvent(const QByteArray &eventName, const QVariantMap &payload);
@@ -108,6 +113,8 @@ private:
     games::QuizEngine *quizEngine_ = nullptr;
     games::VotingEngine *votingEngine_ = nullptr;
     games::MediaShareEngine *mediaShareEngine_ = nullptr;
+    games::ThrowablesEngine *throwablesEngine_ = nullptr;
+    QMetaObject::Connection throwablesSettingsConnection_;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
     SettingsStore *settingsStore_ = nullptr;
     CredentialStore *credentialStore_ = nullptr;
@@ -120,6 +127,7 @@ private:
     QSet<QTcpSocket *> eventStreams_;
     QSet<QTcpSocket *> chatEventStreams_;
     QSet<QTcpSocket *> mediaShareEventStreams_;
+    QSet<QTcpSocket *> throwablesEventStreams_;
     QVector<QVariantMap> chatMessages_;
     quint64 eventSequence_ = 0;
     QString errorString_;
