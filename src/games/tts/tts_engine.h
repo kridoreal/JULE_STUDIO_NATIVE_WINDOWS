@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 #include <QTimer>
 #include <QVariantList>
@@ -92,6 +93,7 @@ private:
     bool roundExpired_ = false;
     QVariantMap settings_;
     QVariantList answers_;
+    QSet<QString> usedAnswers_;
     QString sharedLetters_;
     QVariantMap grid_;
     QVariantList leaderboard_;

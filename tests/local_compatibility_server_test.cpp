@@ -915,14 +915,17 @@ void LocalCompatibilityServerTest::persistsTtsSettingsThroughCompatibilityApi()
             server.port(),
             "POST",
             "/api/tts/settings",
-            R"({"settings":{"roundSeconds":90,"preferredTheme":"transport"}})"));
+            R"({"settings":{"roundSeconds":90,"wordCount":8,"preferredTheme":"transport"}})"));
     QVERIFY(saved.startsWith("HTTP/1.1 200 OK"));
     const QJsonObject savedPayload =
         QJsonDocument::fromJson(responseBody(saved)).object();
     QCOMPARE(savedPayload.value("settings").toObject()
                  .value("roundSeconds").toInt(), 90);
+    QCOMPARE(savedPayload.value("settings").toObject()
+                 .value("wordCount").toInt(), 8);
     const jule::AppSettings reloaded = settingsStore.load();
     QCOMPARE(reloaded.ttsSettings.value("roundSeconds").toInt(), 90);
+    QCOMPARE(reloaded.ttsSettings.value("wordCount").toInt(), 8);
     QCOMPARE(reloaded.ttsSettings.value("preferredTheme").toString(),
              QString("transportasi"));
 

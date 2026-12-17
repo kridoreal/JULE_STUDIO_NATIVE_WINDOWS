@@ -420,6 +420,10 @@ QWidget *MainWindow::createTtsPage()
     roundSeconds->setRange(10, 3600);
     roundSeconds->setValue(ttsSettings.value("roundSeconds", 300).toInt());
     form->addRow(tr("Durasi ronde (detik)"), roundSeconds);
+    auto *wordCount = new QSpinBox(page);
+    wordCount->setRange(5, 8);
+    wordCount->setValue(ttsSettings.value("wordCount", 5).toInt());
+    form->addRow(tr("Jumlah kata per ronde"), wordCount);
     auto *collectionSeconds = new QSpinBox(page);
     collectionSeconds->setRange(5, 300);
     collectionSeconds->setValue(ttsSettings.value("collectionSeconds", 30).toInt());
@@ -501,7 +505,7 @@ QWidget *MainWindow::createTtsPage()
     layout->addWidget(preview, 1);
 
     connect(saveTtsSettings, &QPushButton::clicked, this,
-            [this, status, preview, roundSeconds, collectionSeconds,
+            [this, status, preview, roundSeconds, wordCount, collectionSeconds,
              votingSeconds, roundTransitionSeconds, votingEnabled,
              preferredTheme, rewardMinimums, rewardMaximums] {
         QJsonObject rewards;
@@ -522,6 +526,7 @@ QWidget *MainWindow::createTtsPage()
         }
         const QJsonObject settings{
             {"roundSeconds", roundSeconds->value()},
+            {"wordCount", wordCount->value()},
             {"collectionSeconds", collectionSeconds->value()},
             {"votingSeconds", votingSeconds->value()},
             {"roundTransitionSeconds", roundTransitionSeconds->value()},

@@ -1,6 +1,7 @@
 #include "games/tts/tts_engine.h"
 
 #include <QMetaObject>
+#include <QSet>
 #include <QtTest>
 
 #include <algorithm>
@@ -14,9 +15,10 @@ private slots:
     void awardsCorrectAnswers();
     void capsRoundsAtTen();
     void collectsAndVotesForThemes();
-    void suppliesFiveWordsForEverySupportedTheme();
+    void suppliesConfiguredWordCountsForEverySupportedTheme();
     void hostCanSelectSupportedTheme();
     void configuresTtsDurationsAndRewards();
+    void supportsFiveToEightWordsAndAvoidsRecentRepeats();
     void preferredThemeCanSkipCommunityVoting();
     void solvingAllWordsClosesRound();
     void roundTimeoutRevealsAnswers();
@@ -158,7 +160,7 @@ void TtsEngineTest::collectsAndVotesForThemes()
     QVERIFY(engine.stop().success);
 }
 
-void TtsEngineTest::suppliesFiveWordsForEverySupportedTheme()
+void TtsEngineTest::suppliesConfiguredWordCountsForEverySupportedTheme()
 {
     const QStringList themes = {
         "dunia anime",
@@ -173,23 +175,27 @@ void TtsEngineTest::suppliesFiveWordsForEverySupportedTheme()
         "transportasi"
     };
     for (const QString &theme : themes) {
-        jule::games::TtsEngine engine;
-        const auto started = engine.start(theme);
-        QVERIFY2(started.success, qPrintable(theme));
-        QCOMPARE(engine.publicState().value("answers").toList().size(), 5);
-        const QString rack =
-            engine.publicState().value("sharedLetters").toString();
-        QVERIFY(!rack.isEmpty());
-        for (const QVariant &entry :
-             engine.publicState().value("answers").toList()) {
-            const QString answer = entry.toMap().value("answer").toString();
-            for (const QChar letter : answer) {
-                QVERIFY(rack.count(letter) >= answer.count(letter));
+        for (int count = 5; count <= 8; ++count) {
+            jule::games::TtsEngine engine;
+            QVERIFY(engine.configureSettings({{"wordCount", count}}).success);
+            const auto started = engine.start(theme);
+            QVERIFY2(started.success, qPrintable(theme));
+            QCOMPARE(engine.publicState().value("answers").toList().size(), count);
+            const QString rack =
+                engine.publicState().value("sharedLetters").toString();
+            QVERIFY(rack.size() >= 4);
+            QVERIFY(rack.size() <= 10);
+            for (const QVariant &entry :
+                 engine.publicState().value("answers").toList()) {
+                const QString answer = entry.toMap().value("answer").toString();
+                for (const QChar letter : answer) {
+                    QVERIFY(rack.count(letter) >= answer.count(letter));
+                }
             }
+            QVERIFY(engine.overlayState().value("grid").toMap()
+                        .value("rows").toInt() > 0);
+            QVERIFY(engine.stop().success);
         }
-        QVERIFY(engine.overlayState().value("grid").toMap()
-                    .value("rows").toInt() > 0);
-        QVERIFY(engine.stop().success);
     }
 }
 
@@ -219,6 +225,7 @@ void TtsEngineTest::configuresTtsDurationsAndRewards()
     const auto invalid = engine.configureSettings({{"roundSeconds", 9}});
     QVERIFY(!invalid.success);
     QCOMPARE(engine.settings().value("roundSeconds").toInt(), 300);
+    QVERIFY(!engine.configureSettings({{"wordCount", 9}}).success);
     QVERIFY(!engine.configureSettings({{"preferredTheme", "unsupported"}}).success);
 
     const QVariantMap rewards = {
@@ -239,6 +246,40 @@ void TtsEngineTest::configuresTtsDurationsAndRewards()
     QCOMPARE(answer.points, 11);
     QVERIFY(!engine.configureSettings({{"roundSeconds", 90}}).success);
     QVERIFY(engine.stop().success);
+}
+
+void TtsEngineTest::supportsFiveToEightWordsAndAvoidsRecentRepeats()
+{
+    for (int count = 5; count <= 8; ++count) {
+        jule::games::TtsEngine engine;
+        QVERIFY(engine.configureSettings({{"wordCount", count}}).success);
+        QVERIFY(engine.start("makanan indonesia").success);
+        const QVariantList firstRound =
+            engine.publicState().value("answers").toList();
+        QCOMPARE(firstRound.size(), count);
+        const QString rack =
+            engine.publicState().value("sharedLetters").toString();
+        QVERIFY(rack.size() >= 4);
+        QVERIFY(rack.size() <= 10);
+        QSet<QString> firstAnswers;
+        for (const QVariant &entry : firstRound) {
+            const QString answer = entry.toMap().value("answer").toString();
+            firstAnswers.insert(answer);
+            for (const QChar letter : answer) {
+                QVERIFY(rack.count(letter) >= answer.count(letter));
+            }
+        }
+
+        QVERIFY(engine.nextRound().success);
+        const QVariantList secondRound =
+            engine.publicState().value("answers").toList();
+        QCOMPARE(secondRound.size(), count);
+        for (const QVariant &entry : secondRound) {
+            QVERIFY(!firstAnswers.contains(
+                entry.toMap().value("answer").toString()));
+        }
+        QVERIFY(engine.stop().success);
+    }
 }
 
 void TtsEngineTest::preferredThemeCanSkipCommunityVoting()

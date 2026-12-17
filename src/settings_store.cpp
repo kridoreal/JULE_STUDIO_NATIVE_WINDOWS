@@ -52,6 +52,7 @@ void validateTtsSettings(const QVariantMap &settings)
 {
     const QStringList allowedKeys = {
         "roundSeconds",
+        "wordCount",
         "collectionSeconds",
         "votingSeconds",
         "roundTransitionSeconds",
@@ -76,6 +77,7 @@ void validateTtsSettings(const QVariantMap &settings)
         }
     };
     validateInteger("roundSeconds", 10, 3600);
+    validateInteger("wordCount", 5, 8);
     validateInteger("collectionSeconds", 5, 300);
     validateInteger("votingSeconds", 5, 300);
     validateInteger("roundTransitionSeconds", 3, 15);

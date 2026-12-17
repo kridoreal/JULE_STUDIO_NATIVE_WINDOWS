@@ -34,7 +34,8 @@ const QHash<QString, QVariantList> kThemeWords = {
         QVariantMap{{"answer","PANDA"},{"clue","Beruang hitam-putih pemakan bambu."},{"points",5}},
         QVariantMap{{"answer","KOMODO"},{"clue","Kadal terbesar yang hidup di Indonesia."},{"points",5}},
         QVariantMap{{"answer","KAKAPO"},{"clue","Burung beo nokturnal langka dari Selandia Baru."},{"points",5}},
-        QVariantMap{{"answer","TAPIR"},{"clue","Mamalia bercorak hitam-putih dengan moncong panjang."},{"points",5}}
+        QVariantMap{{"answer","TAPIR"},{"clue","Mamalia bercorak hitam-putih dengan moncong panjang."},{"points",5}},
+        QVariantMap{{"answer","RUSA"},{"clue","Mamalia bertanduk yang hidup di hutan dan padang rumput."},{"points",5}}
     }},
     {"teknologi masa depan", QVariantList{
         QVariantMap{{"answer","ROBOT"},{"clue","Mesin yang menjalankan tugas otomatis."},{"points",10}},
@@ -48,14 +49,16 @@ const QHash<QString, QVariantList> kThemeWords = {
         QVariantMap{{"answer","GARUDA"},{"clue","Burung mitologis yang menjadi lambang negara."},{"points",5}},
         QVariantMap{{"answer","NAGA"},{"clue","Makhluk mitologi berbentuk reptil yang sering menyemburkan api."},{"points",5}},
         QVariantMap{{"answer","ARCA"},{"clue","Patung batu yang menggambarkan tokoh atau dewa."},{"points",5}},
-        QVariantMap{{"answer","BATARA"},{"clue","Gelar bagi tokoh dewa dalam kisah pewayangan."},{"points",5}}
+        QVariantMap{{"answer","BATARA"},{"clue","Gelar bagi tokoh dewa dalam kisah pewayangan."},{"points",5}},
+        QVariantMap{{"answer","ARUNA"},{"clue","Tokoh kusir kereta matahari dalam mitologi Hindu."},{"points",5}}
     }},
     {"dunia roblox", QVariantList{
         QVariantMap{{"answer","ROBUX"},{"clue","Mata uang virtual di dalam Roblox."},{"points",10}},
         QVariantMap{{"answer","AVATAR"},{"clue","Karakter digital yang mewakili pemain."},{"points",5}},
         QVariantMap{{"answer","OBBY"},{"clue","Rintangan parkour buatan komunitas Roblox."},{"points",5}},
         QVariantMap{{"answer","TYCOON"},{"clue","Jenis permainan membangun dan mengelola bisnis."},{"points",5}},
-        QVariantMap{{"answer","PLAYER"},{"clue","Orang yang memainkan sebuah permainan."},{"points",5}}
+        QVariantMap{{"answer","PLAYER"},{"clue","Orang yang memainkan sebuah permainan."},{"points",5}},
+        QVariantMap{{"answer","SIM"},{"clue","Genre simulasi yang banyak dibuat di Roblox."},{"points",5}}
     }},
     {"planet dan antariksa", QVariantList{
         QVariantMap{{"answer","BUMI"},{"clue","Planet tempat manusia tinggal."},{"points",10}},
@@ -69,7 +72,8 @@ const QHash<QString, QVariantList> kThemeWords = {
         QVariantMap{{"answer","MALAM"},{"clue","Waktu gelap setelah matahari terbenam."},{"points",5}},
         QVariantMap{{"answer","KUNTI"},{"clue","Sebutan singkat yang sering dipakai untuk kuntilanak."},{"points",5}},
         QVariantMap{{"answer","MISTERI"},{"clue","Peristiwa aneh yang belum diketahui jawabannya."},{"points",5}},
-        QVariantMap{{"answer","PENUNGGU"},{"clue","Sosok gaib yang dipercaya menjaga suatu tempat."},{"points",5}}
+        QVariantMap{{"answer","PENUNGGU"},{"clue","Sosok gaib yang dipercaya menjaga suatu tempat."},{"points",5}},
+        QVariantMap{{"answer","SETAN"},{"clue","Makhluk jahat dalam cerita horor dan kepercayaan rakyat."},{"points",5}}
     }},
     {"game rpg", QVariantList{
         QVariantMap{{"answer","QUEST"},{"clue","Misi yang harus diselesaikan dalam permainan."},{"points",10}},
@@ -83,7 +87,8 @@ const QHash<QString, QVariantList> kThemeWords = {
         QVariantMap{{"answer","KAPAL"},{"clue","Kendaraan yang berlayar di air."},{"points",5}},
         QVariantMap{{"answer","KERETA"},{"clue","Kendaraan rel yang menarik rangkaian gerbong."},{"points",5}},
         QVariantMap{{"answer","SEPEDA"},{"clue","Kendaraan beroda dua yang digerakkan dengan pedal."},{"points",5}},
-        QVariantMap{{"answer","PESAWAT"},{"clue","Kendaraan bermesin yang terbang di udara."},{"points",5}}
+        QVariantMap{{"answer","PESAWAT"},{"clue","Kendaraan bermesin yang terbang di udara."},{"points",5}},
+        QVariantMap{{"answer","TREM"},{"clue","Kendaraan rel yang biasanya melayani perjalanan dalam kota."},{"points",5}}
     }},
 };
 
@@ -103,6 +108,23 @@ const QStringList kThemeOrder = {
     QStringLiteral("transportasi")
 };
 
+const QString kFallbackRack = QStringLiteral("AEIMNORSTU");
+const QStringList kFallbackWords = {
+    QStringLiteral("MANIS"), QStringLiteral("SENAM"),
+    QStringLiteral("MATERI"), QStringLiteral("SERAT"),
+    QStringLiteral("SATU"), QStringLiteral("SEMUT"),
+    QStringLiteral("TIRAM"), QStringLiteral("SENI"),
+    QStringLiteral("SERI"), QStringLiteral("SENIOR"),
+    QStringLiteral("SETIA"), QStringLiteral("TERAS"),
+    QStringLiteral("TENOR"), QStringLiteral("RATUS"),
+    QStringLiteral("TEMAN"), QStringLiteral("TEMA"),
+    QStringLiteral("TIRAS"), QStringLiteral("SERTA"),
+    QStringLiteral("MINAT"), QStringLiteral("ARUS"),
+    QStringLiteral("AMIN"), QStringLiteral("TANI"),
+    QStringLiteral("SENAT"), QStringLiteral("SERUM"),
+    QStringLiteral("MINTA"), QStringLiteral("SANTAI")
+};
+
 QString normalizeText(const QString &value)
 {
     QString result = value.trimmed().toUpper();
@@ -115,6 +137,7 @@ QVariantMap defaultTtsSettings()
 {
     return {
         {"roundSeconds", 300},
+        {"wordCount", 5},
         {"collectionSeconds", 30},
         {"votingSeconds", 30},
         {"roundTransitionSeconds", 6},
@@ -536,6 +559,7 @@ TtsOperation TtsEngine::start(const QString &theme)
     leaderboardSolved_.clear();
     leaderboard_.clear();
     lastWinner_.clear();
+    usedAnswers_.clear();
     if (!beginRound()) {
         emit stateChanged();
         return {false, "tts_crossword_generation_failed",
@@ -567,6 +591,7 @@ TtsOperation TtsEngine::startThemeSession()
     roundExpired_ = false;
     secondsRemaining_ = 0;
     answers_.clear();
+    usedAnswers_.clear();
     sharedLetters_.clear();
     grid_.clear();
     leaderboard_.clear();
@@ -587,6 +612,7 @@ TtsOperation TtsEngine::configureSettings(const QVariantMap &settings)
 
     static const QStringList allowedKeys = {
         "roundSeconds",
+        "wordCount",
         "collectionSeconds",
         "votingSeconds",
         "roundTransitionSeconds",
@@ -618,8 +644,13 @@ TtsOperation TtsEngine::configureSettings(const QVariantMap &settings)
         return {false, "tts_invalid_settings",
                 "Durasi TTS berada di luar rentang yang didukung."};
     }
+    if (!validInteger("wordCount", 5, 8)) {
+        return {false, "tts_invalid_settings",
+                "Jumlah kata TTS harus berada di antara 5 dan 8."};
+    }
     for (const QString &key : {
              QStringLiteral("roundSeconds"),
+             QStringLiteral("wordCount"),
              QStringLiteral("collectionSeconds"),
              QStringLiteral("votingSeconds"),
              QStringLiteral("roundTransitionSeconds")}) {
@@ -1289,6 +1320,11 @@ bool TtsEngine::beginRound()
     lastWinner_.clear();
     roundExpired_ = false;
     const QVariantList words = selectWords(theme_);
+    if (words.size() != settings_.value("wordCount").toInt()) {
+        timer_.stop();
+        status_ = "round_error";
+        return false;
+    }
     for (qsizetype index = 0; index < words.size(); ++index) {
         const QVariant &entry = words.at(index);
         QVariantMap word = entry.toMap();
@@ -1307,7 +1343,7 @@ bool TtsEngine::beginRound()
         answers_.push_back(word);
     }
     sharedLetters_ = buildSharedLetterRack(answers_);
-    if (sharedLetters_.isEmpty() ||
+    if (sharedLetters_.size() < 4 || sharedLetters_.size() > 10 ||
         std::any_of(
             answers_.cbegin(),
             answers_.cend(),
@@ -1325,6 +1361,9 @@ bool TtsEngine::beginRound()
         status_ = "round_error";
         return false;
     }
+    for (const QVariant &entry : answers_) {
+        usedAnswers_.insert(entry.toMap().value("answer").toString());
+    }
     secondsRemaining_ = settings_.value("roundSeconds").toInt();
     status_ = "round_playing";
     timer_.start();
@@ -1339,9 +1378,74 @@ QString TtsEngine::normalizedAnswer(const QString &value) const
 QVariantList TtsEngine::selectWords(const QString &theme) const
 {
     const QString key = canonicalTheme(theme);
-    if (kThemeWords.contains(key)) return kThemeWords.value(key);
-    if (!kThemeWords.isEmpty()) return kThemeWords.value(kThemeWords.keyBegin().operator*());
-    return {};
+    QVariantList candidates;
+    QSet<QString> knownAnswers;
+    const auto appendCandidate = [&candidates, &knownAnswers](
+                                     const QString &answer,
+                                     const QString &clue) {
+        if (knownAnswers.contains(answer)) return;
+        knownAnswers.insert(answer);
+        candidates.push_back(QVariantMap{
+            {"answer", answer},
+            {"clue", clue},
+            {"points", 5}
+        });
+    };
+
+    for (const QVariant &entry : kThemeWords.value(key)) {
+        const QVariantMap word = entry.toMap();
+        const QString answer = word.value("answer").toString();
+        if (canBuildAnswer(answer, kFallbackRack)) {
+            appendCandidate(answer, word.value("clue").toString());
+        }
+    }
+    for (const QString &answer : kFallbackWords) {
+        if (canBuildAnswer(answer, kFallbackRack)) {
+            appendCandidate(
+                answer,
+                QStringLiteral("Kata terkait tema %1 dengan %2 huruf.")
+                    .arg(theme_)
+                    .arg(answer.size()));
+        }
+    }
+
+    const int requestedCount = settings_.value("wordCount").toInt();
+    const auto chooseWords = [this, &candidates, requestedCount](
+                                 bool allowPreviouslyUsed) {
+        QVariantList selected;
+        QSet<QString> selectedAnswers;
+        for (const QVariant &entry : candidates) {
+            const QString answer =
+                entry.toMap().value("answer").toString();
+            if (selectedAnswers.contains(answer) ||
+                (!allowPreviouslyUsed && usedAnswers_.contains(answer))) {
+                continue;
+            }
+            bool intersects = selected.isEmpty();
+            for (const QVariant &selectedEntry : selected) {
+                const QString selectedAnswer =
+                    selectedEntry.toMap().value("answer").toString();
+                for (const QChar letter : answer) {
+                    if (selectedAnswer.contains(letter)) {
+                        intersects = true;
+                        break;
+                    }
+                }
+                if (intersects) break;
+            }
+            if (!intersects) continue;
+            selected.push_back(entry);
+            selectedAnswers.insert(answer);
+            if (selected.size() == requestedCount) break;
+        }
+        return selected;
+    };
+
+    QVariantList selected = chooseWords(false);
+    if (selected.size() < requestedCount) {
+        selected = chooseWords(true);
+    }
+    return selected;
 }
 
 QString TtsEngine::canonicalTheme(const QString &theme)

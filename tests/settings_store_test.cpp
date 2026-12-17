@@ -51,6 +51,7 @@ void SettingsStoreTest::saveAndLoadRoundTrip()
     expected.voiceSpeed = "fast";
     expected.ttsSettings = {
         {"roundSeconds", 90},
+        {"wordCount", 8},
         {"collectionSeconds", 45},
         {"votingSeconds", 60},
         {"roundTransitionSeconds", 8},
@@ -84,6 +85,7 @@ void SettingsStoreTest::saveAndLoadRoundTrip()
     QCOMPARE(actual.geminiTtsVoice, expected.geminiTtsVoice);
     QCOMPARE(actual.voiceSpeed, expected.voiceSpeed);
     QCOMPARE(actual.ttsSettings.value("roundSeconds").toInt(), 90);
+    QCOMPARE(actual.ttsSettings.value("wordCount").toInt(), 8);
     QCOMPARE(actual.ttsSettings.value("preferredTheme").toString(),
              QString("makanan indonesia"));
     QCOMPARE(actual.ttsSettings.value("rewardRanges").toMap()
@@ -130,7 +132,7 @@ void SettingsStoreTest::rejectsMalformedTtsSettings()
     QVERIFY(directory.isValid());
 
     jule::AppSettings settings;
-    settings.ttsSettings = {{"roundSeconds", 5}};
+    settings.ttsSettings = {{"wordCount", 9}};
     const jule::SettingsStore store(directory.filePath("settings.json"));
     QVERIFY_EXCEPTION_THROWN(store.save(settings), std::runtime_error);
 }
