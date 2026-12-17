@@ -10,6 +10,8 @@
 
 namespace jule::games {
 
+class SiapaHistoryStore;
+
 struct SiapaResult
 {
     bool success = false;
@@ -23,6 +25,7 @@ class SiapaEngine final : public QObject
 public:
     explicit SiapaEngine(QObject *parent = nullptr);
 
+    void setHistoryStore(SiapaHistoryStore *historyStore);
     SiapaResult startLobby(const QString &initiator, int lobbySeconds = 60);
     SiapaResult join(const QString &username);
     bool handlePlayerInput(const QString &username, const QString &action);
@@ -33,9 +36,12 @@ public:
     bool isLobby() const;
     QString status() const;
     QVariantMap publicState() const;
+    QVariantList leaderboard(int limit = 10) const;
+    bool hasHistoryStore() const;
 
 signals:
     void stateChanged();
+    void historyError(const QString &message);
 
 private slots:
     void tick();
@@ -65,6 +71,7 @@ private:
     void finishRound();
     void startCooldown();
     void finishGame();
+    void persistResult(bool completed);
     void clearGame();
     void publish();
     QVector<Round> makeSchedule(int totalPlayers) const;
@@ -75,6 +82,7 @@ private:
     QString normalizedName(const QString &username) const;
 
     QString status_ = QStringLiteral("idle");
+    QString sessionId_;
     QString initiator_ = QStringLiteral("Streamer");
     int lobbyCountdown_ = 0;
     int lobbyDuration_ = 60;
@@ -92,6 +100,8 @@ private:
     QVariantMap lastRoundResult_;
     QVariantMap winner_;
     QVariantMap runnerUp_;
+    SiapaHistoryStore *historyStore_ = nullptr;
+    QVariantList leaderboard_;
     QTimer ticker_;
 };
 

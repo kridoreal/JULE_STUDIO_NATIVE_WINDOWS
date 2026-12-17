@@ -1,6 +1,8 @@
 #include "games/siapa/siapa_engine.h"
+#include "games/siapa/siapa_history_store.h"
 
 #include <QMetaObject>
+#include <QTemporaryDir>
 #include <QtTest>
 
 class SiapaEngineTest final : public QObject
@@ -44,7 +46,12 @@ void SiapaEngineTest::cancelsLobbyWithoutEnoughPlayers()
 
 void SiapaEngineTest::runsFinalRoundAndStopsCleanly()
 {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::games::SiapaHistoryStore historyStore(
+        directory.filePath("siapa-history.json"));
     jule::games::SiapaEngine engine;
+    engine.setHistoryStore(&historyStore);
     QVERIFY(engine.startLobby("Streamer", 10).success);
     QVERIFY(engine.join("Alice").success);
     QVERIFY(engine.join("Bob").success);
@@ -74,6 +81,8 @@ void SiapaEngineTest::runsFinalRoundAndStopsCleanly()
     }
     QCOMPARE(engine.status(), QString("winner"));
     QVERIFY(!engine.publicState().value("winner").toMap().value("username").toString().isEmpty());
+    QCOMPARE(historyStore.leaderboard().size(), 2);
+    QCOMPARE(engine.publicState().value("leaderboard").toList().size(), 2);
 
     QVERIFY(engine.stop().success);
     QCOMPARE(engine.status(), QString("idle"));

@@ -25,6 +25,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/games/quiz/quiz_engine.h
     src/games/siapa/siapa_engine.cpp
     src/games/siapa/siapa_engine.h
+    src/games/siapa/siapa_history_store.cpp
+    src/games/siapa/siapa_history_store.h
     src/main.cpp
     src/mainwindow.cpp
     src/mainwindow.h
@@ -139,6 +141,8 @@ if(BUILD_TESTING)
         src/games/quiz/quiz_engine.h
         src/games/siapa/siapa_engine.cpp
         src/games/siapa/siapa_engine.h
+        src/games/siapa/siapa_history_store.cpp
+        src/games/siapa/siapa_history_store.h
         src/games/labirin/labirin_game_engine.cpp
         src/games/labirin/labirin_game_engine.h
         src/games/labirin/labirin_history_store.cpp
@@ -187,9 +191,20 @@ if(BUILD_TESTING)
     qt_add_executable(SiapaEngineTests
         src/games/siapa/siapa_engine.cpp
         src/games/siapa/siapa_engine.h
+        src/games/siapa/siapa_history_store.cpp
+        src/games/siapa/siapa_history_store.h
         tests/siapa_engine_test.cpp
     )
     target_include_directories(SiapaEngineTests PRIVATE src)
     target_link_libraries(SiapaEngineTests PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME SiapaEngineTests COMMAND SiapaEngineTests)
+
+    qt_add_executable(SiapaHistoryStoreTests
+        src/games/siapa/siapa_history_store.cpp
+        src/games/siapa/siapa_history_store.h
+        tests/siapa_history_store_test.cpp
+    )
+    target_include_directories(SiapaHistoryStoreTests PRIVATE src)
+    target_link_libraries(SiapaHistoryStoreTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME SiapaHistoryStoreTests COMMAND SiapaHistoryStoreTests)
 endif()

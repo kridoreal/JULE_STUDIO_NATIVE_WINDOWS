@@ -72,6 +72,11 @@ jobs:
             if (Test-Path siapa-test-output.txt) {
               Get-Content siapa-test-output.txt
             }
+            & build\Release\SiapaHistoryStoreTests.exe -v2 -o siapa-history-test-output.txt,txt
+            Write-Host "SiapaHistoryStoreTests exit code: $LASTEXITCODE"
+            if (Test-Path siapa-history-test-output.txt) {
+              Get-Content siapa-history-test-output.txt
+            }
             exit 1
           }
 

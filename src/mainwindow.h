@@ -5,6 +5,7 @@
 #include "games/labirin/labirin_history_store.h"
 #include "games/quiz/quiz_engine.h"
 #include "games/siapa/siapa_engine.h"
+#include "games/siapa/siapa_history_store.h"
 #include "games/voting/voting_engine.h"
 #include "server/local_compatibility_server.h"
 #include "settings_store.h"
@@ -68,6 +69,7 @@ private:
     CredentialStore credentialStore_;
     AppSettings settings_;
     labirin::LabirinHistoryStore labirinHistoryStore_;
+    games::SiapaHistoryStore siapaHistoryStore_;
     labirin::LabirinGameEngine labirinGame_;
     games::SiapaEngine siapaEngine_;
     games::QuizEngine quizEngine_;

@@ -48,6 +48,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
       settingsStore_(QDir(appDataDirectory_).filePath("settings.json")),
       settings_(settingsStore_.load()),
       labirinHistoryStore_(QDir(appDataDirectory_).filePath("labirin-history.json")),
+      siapaHistoryStore_(QDir(appDataDirectory_).filePath("siapa-history.json")),
       localServer_(
           labirinGame_,
           QDir(QCoreApplication::applicationDirPath()).filePath("resources/overlay"),
@@ -62,6 +63,11 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     resize(1180, 760);
     setMinimumSize(900, 600);
     localServer_.setCredentialStore(&credentialStore_);
+    connect(&siapaEngine_, &games::SiapaEngine::historyError,
+            this, [this](const QString &message) {
+        statusBar()->showMessage(tr("Hasil Siapa tidak tersimpan: %1").arg(message), 15000);
+    });
+    siapaEngine_.setHistoryStore(&siapaHistoryStore_);
     localServer_.setSiapaEngine(&siapaEngine_);
     localServer_.setQuizEngine(&quizEngine_);
     localServer_.setVotingEngine(&votingEngine_);
@@ -424,7 +430,7 @@ QWidget *MainWindow::createSiapaPage()
     layout->addWidget(heading);
 
     auto *description = new QLabel(
-        tr("Mode survival lokal: lobby, ronde eliminasi, tantangan chat, dan poin sesi. Live connector, TTS, cloud points, serta leaderboard persisten belum dipindahkan."),
+        tr("Mode survival lokal: lobby, ronde eliminasi, tantangan chat, poin sesi, dan riwayat/leaderboard lokal. Live connector, TTS, dan cloud points belum dipindahkan."),
         page);
     description->setWordWrap(true);
     layout->addWidget(description);

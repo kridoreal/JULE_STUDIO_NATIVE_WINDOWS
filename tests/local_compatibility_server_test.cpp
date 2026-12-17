@@ -1,4 +1,5 @@
 #include "games/labirin/labirin_game_engine.h"
+#include "games/siapa/siapa_history_store.h"
 #include "server/local_compatibility_server.h"
 
 #include <QDir>
@@ -367,9 +368,12 @@ void LocalCompatibilityServerTest::startsSiapaAndRoutesSimulatedPlayerCommands()
     QVERIFY(directory.isValid());
     jule::labirin::LabirinGameEngine gameEngine;
     jule::games::SiapaEngine siapaEngine;
+    jule::games::SiapaHistoryStore siapaHistoryStore(
+        directory.filePath("siapa-history.json"));
     jule::games::QuizEngine quizEngine;
     jule::games::VotingEngine votingEngine;
     jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    siapaEngine.setHistoryStore(&siapaHistoryStore);
     server.setSiapaEngine(&siapaEngine);
     server.setQuizEngine(&quizEngine);
     server.setVotingEngine(&votingEngine);
@@ -393,6 +397,12 @@ void LocalCompatibilityServerTest::startsSiapaAndRoutesSimulatedPlayerCommands()
     const QJsonObject statePayload = QJsonDocument::fromJson(responseBody(state)).object();
     QCOMPARE(statePayload.value("mode").toString(), QString("siapa"));
     QCOMPARE(statePayload.value("status").toString(), QString("lobby"));
+    const QByteArray leaderboard = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/siapa/leaderboard?limit=5"));
+    QVERIFY(leaderboard.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(QJsonDocument::fromJson(responseBody(leaderboard))
+        .object().value("leaderboard").toArray().isEmpty());
 
     const QByteArray joined = sendRequest(
         server.port(),

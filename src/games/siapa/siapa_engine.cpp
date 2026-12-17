@@ -1,10 +1,13 @@
 #include "siapa_engine.h"
+#include "siapa_history_store.h"
 
 #include <QDateTime>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QUuid>
 
 #include <algorithm>
+#include <exception>
 
 namespace jule::games {
 namespace {
@@ -53,6 +56,20 @@ SiapaEngine::SiapaEngine(QObject *parent)
     connect(&ticker_, &QTimer::timeout, this, &SiapaEngine::tick);
 }
 
+void SiapaEngine::setHistoryStore(SiapaHistoryStore *historyStore)
+{
+    historyStore_ = historyStore;
+    leaderboard_.clear();
+    if (!historyStore_) {
+        return;
+    }
+    try {
+        leaderboard_ = historyStore_->leaderboard(10);
+    } catch (const std::exception &error) {
+        emit historyError(QString::fromLocal8Bit(error.what()));
+    }
+}
+
 SiapaResult SiapaEngine::startLobby(const QString &initiator, int lobbySeconds)
 {
     if (isActive()) {
@@ -60,6 +77,7 @@ SiapaResult SiapaEngine::startLobby(const QString &initiator, int lobbySeconds)
     }
 
     clearGame();
+    sessionId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     initiator_ = initiator.trimmed().isEmpty()
         ? QStringLiteral("Streamer")
         : initiator.trimmed();
@@ -167,6 +185,9 @@ SiapaResult SiapaEngine::stop(const QString &stoppedBy)
     const QString operatorName = stoppedBy.trimmed().isEmpty()
         ? QStringLiteral("Streamer")
         : stoppedBy.trimmed();
+    if (status_ != "lobby" && !players_.isEmpty()) {
+        persistResult(false);
+    }
     clearGame();
     publish();
     return {
@@ -195,6 +216,16 @@ bool SiapaEngine::isLobby() const
 QString SiapaEngine::status() const
 {
     return status_;
+}
+
+QVariantList SiapaEngine::leaderboard(int limit) const
+{
+    return historyStore_ ? historyStore_->leaderboard(limit) : QVariantList();
+}
+
+bool SiapaEngine::hasHistoryStore() const
+{
+    return historyStore_ != nullptr;
 }
 
 QVariantMap SiapaEngine::publicState() const
@@ -254,7 +285,7 @@ QVariantMap SiapaEngine::publicState() const
         {"survivors", survivors},
         {"winner", winner_},
         {"runnerUp", runnerUp_},
-        {"leaderboard", QVariantList()},
+        {"leaderboard", leaderboard_},
         {"updatedAt", QDateTime::currentMSecsSinceEpoch()}
     };
 }
@@ -515,6 +546,7 @@ void SiapaEngine::finishGame()
         }
     }
 
+    persistResult(true);
     status_ = QStringLiteral("winner");
     phaseCountdown_ = kWinnerSeconds;
     phaseDuration_ = kWinnerSeconds;
@@ -522,10 +554,34 @@ void SiapaEngine::finishGame()
     publish();
 }
 
+void SiapaEngine::persistResult(bool completed)
+{
+    if (!historyStore_ || sessionId_.isEmpty() || players_.isEmpty()) {
+        return;
+    }
+
+    QVariantList resultPlayers;
+    resultPlayers.reserve(players_.size());
+    for (const Player &player : players_) {
+        resultPlayers.push_back(playerJson(player));
+    }
+    try {
+        historyStore_->recordGameResult(
+            sessionId_,
+            resultPlayers,
+            std::max(1, currentRound_.number),
+            completed);
+        leaderboard_ = historyStore_->leaderboard(10);
+    } catch (const std::exception &error) {
+        emit historyError(QString::fromLocal8Bit(error.what()));
+    }
+}
+
 void SiapaEngine::clearGame()
 {
     ticker_.stop();
     status_ = QStringLiteral("idle");
+    sessionId_.clear();
     initiator_ = QStringLiteral("Streamer");
     lobbyCountdown_ = 0;
     lobbyDuration_ = 60;

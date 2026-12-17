@@ -582,6 +582,27 @@ void LocalCompatibilityServer::dispatch(
         }, headOnly);
         return;
     }
+    if (path == "/api/siapa/leaderboard") {
+        if (!siapaEngine_ || !siapaEngine_->hasHistoryStore()) {
+            reject(socket, 503, "siapa_history_unavailable");
+            return;
+        }
+        const QString limitValue = QUrlQuery(url).queryItemValue("limit");
+        bool validLimit = false;
+        const int parsedLimit = limitValue.toInt(&validLimit);
+        const int limit = validLimit && parsedLimit != 0
+            ? std::clamp(parsedLimit, 1, 100)
+            : 10;
+        try {
+            respondJson(socket, 200, {
+                {"success", true},
+                {"leaderboard", siapaEngine_->leaderboard(limit)}
+            }, headOnly);
+        } catch (const std::exception &) {
+            reject(socket, 503, "siapa_history_unavailable");
+        }
+        return;
+    }
     const QString playerStatsPrefix = QStringLiteral("/api/labirin/stats/");
     if (path.startsWith(playerStatsPrefix)) {
         const QString username = path.mid(playerStatsPrefix.size());
