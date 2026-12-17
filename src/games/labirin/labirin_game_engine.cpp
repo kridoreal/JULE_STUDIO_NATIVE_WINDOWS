@@ -403,13 +403,7 @@ void LabirinGameEngine::finishPlayer(const Player &player)
         {"moves", player.moveCount}
     });
 
-    int rewardPoints = 100;
-    QString rewardDescription = QString("Finish Labirin #%1").arg(rank);
-    QString rewardId = "fin";
     if (rank == 1) {
-        rewardPoints = 1000;
-        rewardDescription = QString("Juara 1 Labirin (%1s)").arg(*player.finishTime);
-        rewardId = "win";
         winner_ = {
             {"username", player.username},
             {"displayName", player.displayName},
@@ -417,31 +411,10 @@ void LabirinGameEngine::finishPlayer(const Player &player)
             {"icon", player.icon},
             {"finishTime", *player.finishTime},
             {"moveCount", player.moveCount},
-            {"points", rewardPoints}
+            {"points", 1000}
         };
         emitEvent("LABIRIN_WINNER_DECLARED", {{"winner", winner_}});
-    } else if (rank == 2) {
-        rewardPoints = 500;
-        rewardDescription = QString("Runner Up Labirin (%1s)").arg(*player.finishTime);
-        rewardId = "r2";
-    } else if (rank == 3) {
-        rewardPoints = 300;
-        rewardDescription = QString("Top 3 Labirin (%1s)").arg(*player.finishTime);
-        rewardId = "r3";
     }
-
-    emitEvent("LABIRIN_POINT_REWARD", {
-        {"username", player.username},
-        {"points", rewardPoints},
-        {"reason", rewardDescription},
-        {"identity", QVariantMap{
-            {"platform", player.platform},
-            {"platformUserId", player.platformUserId},
-            {"username", player.username},
-            {"displayName", player.displayName}
-        }},
-        {"idempotencyKey", "labirin_" + rewardId + "_" + sessionId_ + "_" + player.username}
-    });
 
     if (playerManager_.getFinishers().size() >= playerManager_.getAllPlayers().size()) {
         finishGame();
@@ -452,6 +425,49 @@ void LabirinGameEngine::finishGame()
 {
     phaseTimer_.stop();
     status_ = GameStatus::Finished;
+    QVariantList finishRewards;
+    for (const Player &player : playerManager_.getFinishers()) {
+        const int rank = player.finishRank.value_or(0);
+        int rewardPoints = 100;
+        QString rewardDescription = QString("Finish Labirin #%1").arg(rank);
+        QString rewardId = "fin";
+        if (rank == 1) {
+            rewardPoints = 1000;
+            rewardDescription = QString("Juara 1 Labirin (%1s)")
+                .arg(player.finishTime.value_or(0));
+            rewardId = "win";
+        } else if (rank == 2) {
+            rewardPoints = 500;
+            rewardDescription = QString("Runner Up Labirin (%1s)")
+                .arg(player.finishTime.value_or(0));
+            rewardId = "r2";
+        } else if (rank == 3) {
+            rewardPoints = 300;
+            rewardDescription = QString("Top 3 Labirin (%1s)")
+                .arg(player.finishTime.value_or(0));
+            rewardId = "r3";
+        }
+        finishRewards.push_back(QVariantMap{
+            {"username", player.username},
+            {"points", rewardPoints},
+            {"reason", rewardDescription},
+            {"identity", QVariantMap{
+                {"platform", player.platform},
+                {"platformUserId", player.platformUserId},
+                {"username", player.username},
+                {"displayName", player.displayName}
+            }},
+            {"idempotencyKey",
+             "labirin_" + rewardId + "_" + sessionId_ + "_" + player.username}
+        });
+        if (finishRewards.size() == 50) {
+            emit pointRewardsBatch(finishRewards);
+            finishRewards.clear();
+        }
+    }
+    if (!finishRewards.isEmpty()) {
+        emit pointRewardsBatch(finishRewards);
+    }
     emitEvent("LABIRIN_GAME_RESULT_READY", gameResultSummary());
     emitEvent("LABIRIN_GAME_ENDED", {
         {"winner", winner_.isEmpty() ? QVariant() : QVariant(winner_)},

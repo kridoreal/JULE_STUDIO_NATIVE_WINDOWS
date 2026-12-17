@@ -79,6 +79,7 @@ private:
         const QByteArray &body,
         bool botRoute = false);
     void applyLabirinPointReward(const QVariantMap &reward);
+    void applyLabirinPointRewardsBatch(const QVariantList &rewards);
     void applySiapaPointReward(const QVariantMap &reward);
     void applySiapaPointRewardsBatch(const QVariantList &rewards);
     void serveLabirinAction(QTcpSocket *socket, const QByteArray &body);

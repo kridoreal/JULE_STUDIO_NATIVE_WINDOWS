@@ -20,7 +20,6 @@ void LabirinGameEngineTest::lobbyCancelsWhenNoPlayersJoin()
     jule::labirin::LabirinGameEngine engine([&now] { return now; });
     QSignalSpy events(&engine, &jule::labirin::LabirinGameEngine::eventOccurred);
     QVERIFY(events.isValid());
-
     QVERIFY(engine.start("Tester", 15).success);
     QVERIFY(engine.status() == jule::labirin::GameStatus::Lobby);
     for (int tick = 0; tick < 60; ++tick) {
@@ -61,6 +60,9 @@ void LabirinGameEngineTest::completingMazePublishesWinnerAndResult()
     jule::labirin::LabirinGameEngine engine([&now] { return now; });
     QSignalSpy events(&engine, &jule::labirin::LabirinGameEngine::eventOccurred);
     QVERIFY(events.isValid());
+    QSignalSpy rewardBatches(
+        &engine, &jule::labirin::LabirinGameEngine::pointRewardsBatch);
+    QVERIFY(rewardBatches.isValid());
 
     QVERIFY(engine.start("Tester", 15).success);
     QVERIFY(engine.join("maze-winner", {}, "tiktok", "tt-123").success);
@@ -92,7 +94,6 @@ void LabirinGameEngineTest::completingMazePublishesWinnerAndResult()
     bool sawWinner = false;
     bool sawResult = false;
     bool sawJoinReward = false;
-    bool sawWinnerReward = false;
     for (const QList<QVariant> &event : events) {
         const QString name = event.at(0).toString();
         const QVariantMap payload = event.at(1).toMap();
@@ -103,9 +104,6 @@ void LabirinGameEngineTest::completingMazePublishesWinnerAndResult()
             QCOMPARE(identity.value("platformUserId").toString(), QString("tt-123"));
             sawJoinReward = sawJoinReward ||
                 payload.value("idempotencyKey").toString().startsWith("labirin_join_");
-            sawWinnerReward = sawWinnerReward ||
-                (payload.value("points").toInt() == 1000 &&
-                 payload.value("idempotencyKey").toString().startsWith("labirin_win_"));
         }
         if (name == "LABIRIN_GAME_RESULT_READY") {
             sawResult = true;
@@ -116,7 +114,14 @@ void LabirinGameEngineTest::completingMazePublishesWinnerAndResult()
     QVERIFY(sawWinner);
     QVERIFY(sawResult);
     QVERIFY(sawJoinReward);
-    QVERIFY(sawWinnerReward);
+    QCOMPARE(rewardBatches.size(), 1);
+    const QVariantList finishBatch =
+        rewardBatches.first().first().toList();
+    QCOMPARE(finishBatch.size(), 1);
+    const QVariantMap finishReward = finishBatch.first().toMap();
+    QCOMPARE(finishReward.value("points").toInt(), 1000);
+    QCOMPARE(finishReward.value("idempotencyKey").toString()
+                 .contains("_win_"), true);
 }
 
 QTEST_GUILESS_MAIN(LabirinGameEngineTest)

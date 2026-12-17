@@ -136,6 +136,8 @@ LocalCompatibilityServer::LocalCompatibilityServer(
         }
         publishOverlayState();
     });
+    connect(&gameEngine_, &labirin::LabirinGameEngine::pointRewardsBatch,
+            this, &LocalCompatibilityServer::applyLabirinPointRewardsBatch);
     connect(&heartbeatTimer_, &QTimer::timeout,
             this, &LocalCompatibilityServer::sendHeartbeat);
     heartbeatTimer_.setInterval(15000);
@@ -353,6 +355,65 @@ void LocalCompatibilityServer::applyLabirinPointReward(const QVariantMap &reward
                 << QStringLiteral("Labirin points reward %1 failed: %2")
                        .arg(idempotencyKey,
                             errorMessage.isEmpty() ? reason : errorMessage);
+        });
+}
+
+void LocalCompatibilityServer::applyLabirinPointRewardsBatch(
+    const QVariantList &rewards)
+{
+    if (!hostedCloudClient_ || rewards.isEmpty() || rewards.size() > 50) {
+        qWarning().noquote()
+            << "Labirin points batch not sent: cloud client unavailable or invalid batch size.";
+        return;
+    }
+
+    QVariantList transactions;
+    transactions.reserve(rewards.size());
+    for (const QVariant &entry : rewards) {
+        const QVariantMap reward = entry.toMap();
+        const QVariantMap identity = reward.value("identity").toMap();
+        const QString idempotencyKey =
+            reward.value("idempotencyKey").toString().trimmed();
+        bool pointsOk = false;
+        const qlonglong points = reward.value("points").toLongLong(&pointsOk);
+        if (!pointsOk || points <= 0 || points > 1000000000 ||
+            identity.value("platform").toString().isEmpty() ||
+            identity.value("platformUserId").toString().isEmpty() ||
+            identity.value("username").toString().isEmpty() ||
+            idempotencyKey.isEmpty() || idempotencyKey.size() > 200) {
+            qWarning().noquote()
+                << "Labirin points batch rejected: invalid reward payload.";
+            return;
+        }
+        QVariantMap transaction = identity;
+        transaction.insert("amount", points);
+        transaction.insert("source", "labirin");
+        transaction.insert("description", reward.value("reason").toString());
+        transaction.insert("eventId", idempotencyKey);
+        transaction.insert("idempotencyKey", idempotencyKey);
+        transactions.push_back(transaction);
+    }
+
+    hostedCloudClient_->applyPointsBatch(
+        transactions,
+        [](bool requestSucceeded,
+           QVariantMap result,
+           QString errorMessage) {
+            if (requestSucceeded) {
+                for (const QVariant &entry : result.value("results").toList()) {
+                    const QVariantMap transaction = entry.toMap();
+                    if (!transaction.value("success").toBool() &&
+                        !transaction.value("duplicate").toBool()) {
+                        qWarning().noquote()
+                            << QStringLiteral("Labirin batch points transaction failed: %1")
+                                   .arg(transaction.value("reason").toString());
+                    }
+                }
+                return;
+            }
+            qWarning().noquote()
+                << "Labirin points batch request failed:"
+                << errorMessage;
         });
 }
 

@@ -60,6 +60,7 @@ public:
 
 signals:
     void eventOccurred(const QString &eventName, const QVariantMap &payload);
+    void pointRewardsBatch(const QVariantList &rewards);
 
 private slots:
     void onSecondTick();
