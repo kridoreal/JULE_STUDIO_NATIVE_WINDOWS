@@ -54,6 +54,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/server/local_compatibility_server.h
     src/settings_store.cpp
     src/settings_store.h
+    src/windows_sapi_tts.cpp
+    src/windows_sapi_tts.h
 )
 
 target_include_directories(JuleStudioNative PRIVATE src)

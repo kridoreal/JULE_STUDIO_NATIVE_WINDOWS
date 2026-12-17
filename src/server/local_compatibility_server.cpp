@@ -746,6 +746,56 @@ void LocalCompatibilityServer::dispatch(
     }
 
     if (request.method == "POST") {
+        if (path == "/api/tts/sapi/synthesize") {
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            if (!document.isObject()) {
+                reject(socket, 400, "invalid_json");
+                return;
+            }
+            const QJsonObject input = document.object();
+            const QString text = input.value("text").toString().trimmed();
+            if (text.isEmpty() || text.size() > 2000) {
+                reject(socket, 400, "invalid_tts_text");
+                return;
+            }
+            const QString voice =
+                input.value("voice").toString().trimmed();
+            bool rateOk = false;
+            double rate = input.value("rate").toVariant().toDouble(&rateOk);
+            if (!rateOk) {
+                rate = 1.0;
+            }
+            bool volumeOk = false;
+            double volume = input.value("volume").toVariant().toDouble(&volumeOk);
+            if (!volumeOk) {
+                volume = 1.0;
+            }
+            QPointer<QTcpSocket> guardedSocket(socket);
+            QPointer<LocalCompatibilityServer> guardedServer(this);
+            windowsSapiTts_.synthesize(
+                text, voice, rate, volume,
+                [guardedServer, guardedSocket](bool success,
+                                               const QByteArray &wav,
+                                               const QString &error) {
+                    if (!guardedServer || !guardedSocket) {
+                        return;
+                    }
+                    if (!success) {
+                        guardedServer->respondJson(
+                            guardedSocket.data(), 503,
+                            {{"success", false}, {"message", error}});
+                        return;
+                    }
+                    guardedServer->respondJson(
+                        guardedSocket.data(), 200,
+                        {
+                            {"success", true},
+                            {"contentType", "audio/wav"},
+                            {"audioBase64", QString::fromLatin1(wav.toBase64())}
+                        });
+                });
+            return;
+        }
         if (path == "/api/throwables/settings" || path == "/api/throwables/items" ||
             path == "/api/throwables/test" ||
             path == "/api/throwables/items/reset" ||
@@ -880,6 +930,31 @@ void LocalCompatibilityServer::dispatch(
     }
 
     const bool headOnly = request.method == "HEAD";
+    if (path == "/api/tts/sapi/voices") {
+        QPointer<QTcpSocket> guardedSocket(socket);
+        QPointer<LocalCompatibilityServer> guardedServer(this);
+        windowsSapiTts_.getVoices(
+            [guardedServer, guardedSocket, headOnly](
+                bool success, const QVariantList &voices, const QString &error) {
+                if (!guardedServer || !guardedSocket) {
+                    return;
+                }
+                if (!success) {
+                    guardedServer->respondJson(
+                        guardedSocket.data(), 503,
+                        {{"success", false}, {"message", error}}, headOnly);
+                    return;
+                }
+                guardedServer->respondJson(
+                    guardedSocket.data(), 200,
+                    {
+                        {"success", true},
+                        {"available", true},
+                        {"voices", voices}
+                    }, headOnly);
+            });
+        return;
+    }
     if (path == "/api/throwables/state") {
         if (!throwablesEngine_) {
             reject(socket, 503, "throwables_unavailable");

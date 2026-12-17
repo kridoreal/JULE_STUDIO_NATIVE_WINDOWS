@@ -9,6 +9,7 @@
 #include "games/throwables/throwables_engine.h"
 #include "games/voting/voting_engine.h"
 #include "settings_store.h"
+#include "windows_sapi_tts.h"
 
 #include <QHash>
 #include <QObject>
@@ -123,6 +124,7 @@ private:
     games::MediaShareEngine *mediaShareEngine_ = nullptr;
     games::ThrowablesEngine *throwablesEngine_ = nullptr;
     HostedCloudClient *hostedCloudClient_ = nullptr;
+    WindowsSapiTts windowsSapiTts_;
     QMetaObject::Connection throwablesSettingsConnection_;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
     SettingsStore *settingsStore_ = nullptr;
