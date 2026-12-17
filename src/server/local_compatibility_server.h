@@ -17,6 +17,7 @@
 #include "games/interaction_war/interaction_war_engine.h"
 #include "games/story/story_engine.h"
 #include "games/singer/singer_engine.h"
+#include "games/singer/singer_audio_player.h"
 
 #include <QHash>
 #include <QObject>
@@ -142,6 +143,7 @@ private:
     games::InteractionWarEngine interactionWarEngine_;
     games::StoryEngine storyEngine_;
     games::SingerEngine singerEngine_;
+    games::SingerAudioPlayer singerAudioPlayer_;
     QMetaObject::Connection throwablesSettingsConnection_;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
     SettingsStore *settingsStore_ = nullptr;

@@ -30,6 +30,7 @@
 #include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTextDocument>
+#include <QTimer>
 #include <QUrl>
 #include <QVariant>
 #include <QDir>
@@ -116,6 +117,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         tr("Siapa"),
         tr("Tebak Kata"),
         tr("TTS"),
+        tr("Singer"),
         tr("Voting"),
         tr("Media Share"),
         tr("Throwables"),
@@ -139,6 +141,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     pages_->addWidget(createSiapaPage());
     pages_->addWidget(createQuizPage());
     pages_->addWidget(createTtsPage());
+    pages_->addWidget(createSingerPage());
     pages_->addWidget(createVotingPage());
     pages_->addWidget(createMediaSharePage());
     pages_->addWidget(createThrowablesPage());
@@ -453,6 +456,134 @@ QWidget *MainWindow::createTtsPage()
             [action] { action("next", {}); });
     connect(stop, &QPushButton::clicked, this,
             [action] { action("stop", {}); });
+    return page;
+}
+
+QWidget *MainWindow::createSingerPage()
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 28, 36, 24);
+    layout->setSpacing(12);
+
+    auto *heading = new QLabel(tr("Singer — Antrean Suara"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(22);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+    layout->addWidget(new QLabel(
+        tr("Antrean diputar melalui Windows SAPI. Tambahkan teks uji untuk memverifikasi suara."),
+        page));
+
+    auto *username = new QLineEdit(tr("Uji TTS"), page);
+    auto *text = new QLineEdit(
+        tr("Halo! Antrean Singer Windows berfungsi."), page);
+    auto *form = new QFormLayout();
+    form->addRow(tr("Nama"), username);
+    form->addRow(tr("Teks"), text);
+    layout->addLayout(form);
+
+    auto *buttons = new QHBoxLayout();
+    auto *enqueue = new QPushButton(tr("Uji suara"), page);
+    auto *pause = new QPushButton(tr("Jeda"), page);
+    auto *resume = new QPushButton(tr("Lanjut"), page);
+    auto *skip = new QPushButton(tr("Lewati"), page);
+    auto *clear = new QPushButton(tr("Kosongkan"), page);
+    buttons->addWidget(enqueue);
+    buttons->addWidget(pause);
+    buttons->addWidget(resume);
+    buttons->addWidget(skip);
+    buttons->addWidget(clear);
+    buttons->addStretch(1);
+    layout->addLayout(buttons);
+
+    auto *status = new QLabel(tr("Memuat status Singer..."), page);
+    status->setWordWrap(true);
+    auto *preview = new QPlainTextEdit(page);
+    preview->setReadOnly(true);
+    preview->setPlaceholderText(tr("Antrean dan suara yang sedang diputar."));
+    layout->addWidget(status);
+    layout->addWidget(preview, 1);
+
+    const auto refresh = [this, status, preview] {
+        QNetworkRequest request(
+            QUrl(QStringLiteral("http://127.0.0.1:%1/api/singer/state")
+                     .arg(localServer_.port())));
+        auto *reply = networkAccessManager_->get(request);
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, status, preview] {
+            const QJsonObject state =
+                QJsonDocument::fromJson(reply->readAll()).object();
+            if (reply->error() != QNetworkReply::NoError || state.isEmpty()) {
+                status->setText(tr("Status Singer tidak dapat dimuat: %1")
+                                    .arg(reply->errorString()));
+            } else {
+                status->setText(state.value("paused").toBool()
+                    ? tr("Singer dijeda.")
+                    : tr("Singer aktif."));
+                preview->setPlainText(QString::fromUtf8(
+                    QJsonDocument(state).toJson(QJsonDocument::Indented)));
+            }
+            reply->deleteLater();
+        });
+    };
+
+    const auto sendAction = [this, status, preview, refresh](
+                                const QString &action,
+                                const QJsonObject &extra) {
+        QJsonObject body{{"action", action}};
+        for (auto it = extra.constBegin(); it != extra.constEnd(); ++it) {
+            body.insert(it.key(), it.value());
+        }
+        QNetworkRequest request(
+            QUrl(QStringLiteral("http://127.0.0.1:%1/api/singer/action")
+                     .arg(localServer_.port())));
+        request.setHeader(QNetworkRequest::ContentTypeHeader,
+                          QStringLiteral("application/json"));
+        auto *reply = networkAccessManager_->post(
+            request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, status, preview, refresh] {
+            const QJsonObject payload =
+                QJsonDocument::fromJson(reply->readAll()).object();
+            status->setText(payload.value("message").toString(
+                reply->error() == QNetworkReply::NoError
+                    ? tr("Aksi Singer berhasil.")
+                    : reply->errorString()));
+            const QJsonObject state = payload.value("state").toObject();
+            if (!state.isEmpty()) {
+                preview->setPlainText(QString::fromUtf8(
+                    QJsonDocument(state).toJson(QJsonDocument::Indented)));
+            }
+            reply->deleteLater();
+            refresh();
+        });
+    };
+
+    connect(enqueue, &QPushButton::clicked, this,
+            [sendAction, username, text] {
+        sendAction("enqueue", {
+            {"type", "chat"},
+            {"user", username->text()},
+            {"text", text->text()},
+            {"priority", 2}
+        });
+    });
+    connect(pause, &QPushButton::clicked, this,
+            [sendAction] { sendAction("pause", {}); });
+    connect(resume, &QPushButton::clicked, this,
+            [sendAction] { sendAction("resume", {}); });
+    connect(skip, &QPushButton::clicked, this,
+            [sendAction] { sendAction("skip", {}); });
+    connect(clear, &QPushButton::clicked, this,
+            [sendAction] { sendAction("clear", {}); });
+
+    auto *refreshTimer = new QTimer(page);
+    refreshTimer->setInterval(2000);
+    connect(refreshTimer, &QTimer::timeout, this, refresh);
+    refreshTimer->start();
+    refresh();
     return page;
 }
 

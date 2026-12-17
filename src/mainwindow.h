@@ -56,6 +56,7 @@ private:
     QWidget *createSettingsPage();
     QWidget *createLivePage();
     QWidget *createTtsPage();
+    QWidget *createSingerPage();
     QWidget *createGamesPage();
     QWidget *createSiapaPage();
     QWidget *createQuizPage();

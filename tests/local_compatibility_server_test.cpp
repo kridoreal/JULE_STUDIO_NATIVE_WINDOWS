@@ -99,6 +99,7 @@ class LocalCompatibilityServerTest final : public QObject
 
 private slots:
     void servesHealthAndOverlayAssets();
+    void rejectsSingerSkipWhenIdle();
     void exposesLabirinStateAndActions();
     void servesMediaShareQueueActions();
     void requiresCloudSessionForCloudChatCommands();
@@ -152,6 +153,30 @@ void LocalCompatibilityServerTest::servesHealthAndOverlayAssets()
         server.port(), requestFor(server.port(), "GET", "/overlay/"));
     QVERIFY(overlay.startsWith("HTTP/1.1 200 OK"));
     QCOMPARE(responseBody(overlay), QByteArray("<html>overlay</html>"));
+}
+
+void LocalCompatibilityServerTest::rejectsSingerSkipWhenIdle()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QFile index(QDir(directory.path()).filePath("index.html"));
+    QVERIFY(index.open(QIODevice::WriteOnly));
+    index.write("<html></html>");
+    index.close();
+
+    jule::labirin::LabirinGameEngine engine;
+    jule::LocalCompatibilityServer server(engine, directory.path());
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray response = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/singer/action",
+            R"({"action":"skip"})"));
+    QVERIFY(response.startsWith("HTTP/1.1 409 Conflict"));
+    const QJsonObject payload =
+        QJsonDocument::fromJson(responseBody(response)).object();
+    QCOMPARE(payload.value("reason").toString(),
+             QString("singer_nothing_playing"));
 }
 
 void LocalCompatibilityServerTest::exposesLabirinStateAndActions()

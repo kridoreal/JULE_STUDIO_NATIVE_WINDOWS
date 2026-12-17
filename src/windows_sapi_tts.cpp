@@ -8,9 +8,11 @@
 #include <QFile>
 #include <QStandardPaths>
 #include <QDir>
+#include <QTimer>
 #include <QUuid>
 
 #include <algorithm>
+#include <memory>
 
 namespace jule {
 
@@ -125,17 +127,40 @@ void WindowsSapiTts::synthesize(
             "$synth.Speak($payload.text); $synth.Dispose()");
 
     auto *process = new QProcess(this);
+    auto settled = std::make_shared<bool>(false);
+    auto timedOut = std::make_shared<bool>(false);
+    auto *timeoutTimer = new QTimer(process);
+    timeoutTimer->setSingleShot(true);
+    connect(timeoutTimer, &QTimer::timeout, process, [process, timedOut] {
+        *timedOut = true;
+        process->kill();
+    });
+    timeoutTimer->start(30000);
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QStringLiteral("JULE_SAPI_OUTPUT"), outputPath);
     process->setProcessEnvironment(environment);
     connect(process, &QProcess::errorOccurred, this,
-            [process, callback, outputPath](QProcess::ProcessError) {
+            [process, callback, outputPath, settled, timeoutTimer](
+                QProcess::ProcessError) {
+        if (*settled) return;
+        *settled = true;
+        timeoutTimer->stop();
         QFile::remove(outputPath);
         callback(false, {}, QStringLiteral("Windows SAPI tidak dapat dijalankan."));
         process->deleteLater();
     });
     connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [process, callback, outputPath](int exitCode, QProcess::ExitStatus) {
+            [process, callback, outputPath, settled, timedOut, timeoutTimer](
+                int exitCode, QProcess::ExitStatus) {
+        if (*settled) return;
+        *settled = true;
+        timeoutTimer->stop();
+        if (*timedOut) {
+            QFile::remove(outputPath);
+            callback(false, {}, QStringLiteral("Windows SAPI melewati batas waktu."));
+            process->deleteLater();
+            return;
+        }
         if (exitCode != 0) {
             const QString error =
                 QString::fromUtf8(process->readAllStandardError()).trimmed();
@@ -165,7 +190,11 @@ void WindowsSapiTts::synthesize(
         "-ExecutionPolicy", "Bypass", "-Command", script
     });
     if (process->state() == QProcess::NotRunning) {
-        callback(false, {}, QStringLiteral("Windows SAPI tidak dapat dijalankan."));
+        if (!*settled) {
+            *settled = true;
+            timeoutTimer->stop();
+            callback(false, {}, QStringLiteral("Windows SAPI tidak dapat dijalankan."));
+        }
         process->deleteLater();
         return;
     }

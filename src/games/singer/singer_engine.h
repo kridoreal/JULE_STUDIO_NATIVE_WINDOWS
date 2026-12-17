@@ -27,12 +27,15 @@ public:
         const QString &text,
         int priority = 2);
     SingerOperation clear();
+    SingerOperation skipCurrent();
     SingerOperation pause();
     SingerOperation resume();
     QVariantMap publicState() const;
+    void completeCurrent();
 
 signals:
     void stateChanged();
+    void speechRequested(const QString &text, const QString &itemId);
 
 private slots:
     void advance();

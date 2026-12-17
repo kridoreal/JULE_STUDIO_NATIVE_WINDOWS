@@ -125,6 +125,16 @@ jobs:
             if (Test-Path throwables-test-output.txt) {
               Get-Content throwables-test-output.txt
             }
+            & build\Release\SingerEngineTests.exe -v2 -o singer-test-output.txt,txt
+            Write-Host "SingerEngineTests exit code: $LASTEXITCODE"
+            if (Test-Path singer-test-output.txt) {
+              Get-Content singer-test-output.txt
+            }
+            & build\Release\SpeechAudioConverterTests.exe -v2 -o speech-audio-test-output.txt,txt
+            Write-Host "SpeechAudioConverterTests exit code: $LASTEXITCODE"
+            if (Test-Path speech-audio-test-output.txt) {
+              Get-Content speech-audio-test-output.txt
+            }
             exit 1
           }
 

@@ -59,7 +59,7 @@ SingerOperation SingerEngine::enqueue(
         }
     }
     queue_.insert(insertIndex, item);
-    if (current_.isEmpty() && !paused_) advance();
+    if (current_.isEmpty() && !paused_ && !timer_.isActive()) advance();
     emit stateChanged();
     return {true, {}, "Event Singer masuk antrean."};
 }
@@ -71,6 +71,18 @@ SingerOperation SingerEngine::clear()
     current_.clear();
     emit stateChanged();
     return {true, {}, "Antrean Singer dibersihkan."};
+}
+
+SingerOperation SingerEngine::skipCurrent()
+{
+    if (current_.isEmpty()) {
+        return {false, "singer_nothing_playing", "Tidak ada suara Singer yang sedang diputar."};
+    }
+    timer_.stop();
+    current_.clear();
+    emit stateChanged();
+    if (!paused_ && !queue_.isEmpty()) advance();
+    return {true, {}, "Suara Singer dilewati."};
 }
 
 SingerOperation SingerEngine::pause()
@@ -89,6 +101,14 @@ SingerOperation SingerEngine::resume()
     return {true, {}, "Singer dilanjutkan."};
 }
 
+void SingerEngine::completeCurrent()
+{
+    if (current_.isEmpty()) return;
+    current_.clear();
+    emit stateChanged();
+    if (!paused_ && !queue_.isEmpty()) timer_.start(400);
+}
+
 QVariantMap SingerEngine::publicState() const
 {
     return {
@@ -102,19 +122,13 @@ QVariantMap SingerEngine::publicState() const
 
 void SingerEngine::advance()
 {
-    if (paused_) return;
-    if (current_.isEmpty() && !queue_.isEmpty()) {
-        current_ = queue_.takeFirst().toMap();
-        current_.insert("status", "speaking");
-        emit stateChanged();
-        timer_.start(1200);
-        return;
-    }
-    if (!current_.isEmpty()) {
-        current_.clear();
-        emit stateChanged();
-        if (!queue_.isEmpty()) timer_.start(400);
-    }
+    if (paused_ || !current_.isEmpty() || queue_.isEmpty()) return;
+    current_ = queue_.takeFirst().toMap();
+    current_.insert("status", "speaking");
+    emit stateChanged();
+    emit speechRequested(
+        current_.value("text").toString(),
+        current_.value("id").toString());
 }
 
 } // namespace jule::games

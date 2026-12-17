@@ -72,6 +72,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/games/story/story_engine.h
     src/games/singer/singer_engine.cpp
     src/games/singer/singer_engine.h
+    src/games/singer/singer_audio_player.cpp
+    src/games/singer/singer_audio_player.h
 )
 
 target_include_directories(JuleStudioNative PRIVATE src)
@@ -274,6 +276,8 @@ if(BUILD_TESTING)
         src/games/story/story_engine.h
         src/games/singer/singer_engine.cpp
         src/games/singer/singer_engine.h
+        src/games/singer/singer_audio_player.cpp
+        src/games/singer/singer_audio_player.h
         tests/local_compatibility_server_test.cpp
     )
     target_include_directories(LocalCompatibilityServerTests PRIVATE src)

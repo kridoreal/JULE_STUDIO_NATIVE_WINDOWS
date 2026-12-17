@@ -117,6 +117,7 @@ LocalCompatibilityServer::LocalCompatibilityServer(
     QObject *parent)
     : QObject(parent),
       gameEngine_(gameEngine),
+      singerAudioPlayer_(windowsSapiTts_),
       historyStore_(historyStore),
       settingsStore_(settingsStore),
       settings_(settings),
@@ -201,7 +202,28 @@ LocalCompatibilityServer::LocalCompatibilityServer(
         publishChatEvent("interaction-war", event);
     });
     connect(&singerEngine_, &games::SingerEngine::stateChanged,
-            this, &LocalCompatibilityServer::publishOverlayState);
+            this, [this] {
+        const QVariantMap state = singerEngine_.publicState();
+        const QVariant current = state.value("current");
+        if (!current.isValid() || current.isNull()) {
+            singerAudioPlayer_.stop();
+        } else if (state.value("paused").toBool()) {
+            singerAudioPlayer_.pause();
+        } else {
+            singerAudioPlayer_.resume();
+        }
+        publishOverlayState();
+    });
+    connect(&singerEngine_, &games::SingerEngine::speechRequested,
+            this, [this](const QString &text, const QString &) {
+        singerAudioPlayer_.speak(
+            text, {}, 1.05, 0.9,
+            [this] { singerEngine_.completeCurrent(); });
+    });
+    connect(&singerAudioPlayer_, &games::SingerAudioPlayer::playbackFailed,
+            this, [](const QString &message) {
+        qWarning().noquote() << "Singer playback failed:" << message;
+    });
 }
 
 LocalCompatibilityServer::~LocalCompatibilityServer()
@@ -236,6 +258,7 @@ bool LocalCompatibilityServer::listen(quint16 requestedPort)
 void LocalCompatibilityServer::close()
 {
     heartbeatTimer_.stop();
+    singerEngine_.clear();
     server_.close();
 
     QSet<QTcpSocket *> sockets;
@@ -856,6 +879,8 @@ void LocalCompatibilityServer::dispatch(
                     input.value("priority").toInt(2));
             } else if (action == "clear") {
                 result = singerEngine_.clear();
+            } else if (action == "skip") {
+                result = singerEngine_.skipCurrent();
             } else if (action == "pause") {
                 result = singerEngine_.pause();
             } else if (action == "resume") {
