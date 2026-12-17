@@ -1,0 +1,84 @@
+#include "games/siapa/siapa_engine.h"
+
+#include <QMetaObject>
+#include <QtTest>
+
+class SiapaEngineTest final : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void opensLobbyAndRejectsDuplicatePlayers();
+    void cancelsLobbyWithoutEnoughPlayers();
+    void runsFinalRoundAndStopsCleanly();
+};
+
+void SiapaEngineTest::opensLobbyAndRejectsDuplicatePlayers()
+{
+    jule::games::SiapaEngine engine;
+    const auto started = engine.startLobby("Streamer", 2);
+    QVERIFY(started.success);
+    QCOMPARE(engine.status(), QString("lobby"));
+    QCOMPARE(engine.publicState().value("countdown").toInt(), 10);
+
+    QVERIFY(engine.join("@ViewerOne").success);
+    QVERIFY(!engine.join("viewerone").success);
+    QVERIFY(engine.join("ViewerTwo").success);
+    QCOMPARE(engine.publicState().value("players").toInt(), 2);
+
+    QVERIFY(engine.stop("Streamer").success);
+    QCOMPARE(engine.status(), QString("idle"));
+}
+
+void SiapaEngineTest::cancelsLobbyWithoutEnoughPlayers()
+{
+    jule::games::SiapaEngine engine;
+    QVERIFY(engine.startLobby("Streamer", 10).success);
+    QVERIFY(engine.join("SoloViewer").success);
+    for (int tick = 0; tick < 10; ++tick) {
+        QVERIFY(QMetaObject::invokeMethod(&engine, "tick", Qt::DirectConnection));
+    }
+    QCOMPARE(engine.status(), QString("idle"));
+    QCOMPARE(engine.publicState().value("players").toInt(), 0);
+}
+
+void SiapaEngineTest::runsFinalRoundAndStopsCleanly()
+{
+    jule::games::SiapaEngine engine;
+    QVERIFY(engine.startLobby("Streamer", 10).success);
+    QVERIFY(engine.join("Alice").success);
+    QVERIFY(engine.join("Bob").success);
+
+    for (int tick = 0; tick < 10; ++tick) {
+        QVERIFY(QMetaObject::invokeMethod(&engine, "tick", Qt::DirectConnection));
+    }
+    QCOMPARE(engine.status(), QString("preparing"));
+    for (int tick = 0; tick < 30; ++tick) {
+        QVERIFY(QMetaObject::invokeMethod(&engine, "tick", Qt::DirectConnection));
+    }
+    QCOMPARE(engine.status(), QString("running"));
+    const QVariantMap challenge =
+        engine.publicState().value("currentChallenge").toMap();
+    QCOMPARE(challenge.value("id").toString(), QString("FINAL_DUEL"));
+    QCOMPARE(challenge.value("choices").toList().size(), 4);
+
+    QVERIFY(!engine.handlePlayerInput("Alice", "!pilih 5"));
+    QVERIFY(engine.handlePlayerInput("Alice", "!pilih 1"));
+    QVERIFY(engine.handlePlayerInput("Bob", "!pilih 1"));
+    for (int tick = 0; tick < 30; ++tick) {
+        QVERIFY(QMetaObject::invokeMethod(&engine, "tick", Qt::DirectConnection));
+    }
+    QCOMPARE(engine.status(), QString("eliminating"));
+    for (int tick = 0; tick < 4; ++tick) {
+        QVERIFY(QMetaObject::invokeMethod(&engine, "tick", Qt::DirectConnection));
+    }
+    QCOMPARE(engine.status(), QString("winner"));
+    QVERIFY(!engine.publicState().value("winner").toMap().value("username").toString().isEmpty());
+
+    QVERIFY(engine.stop().success);
+    QCOMPARE(engine.status(), QString("idle"));
+}
+
+QTEST_GUILESS_MAIN(SiapaEngineTest)
+
+#include "siapa_engine_test.moc"

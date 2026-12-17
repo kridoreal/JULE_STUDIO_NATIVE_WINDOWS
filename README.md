@@ -4,9 +4,9 @@ Native Windows **v0.0.1** berbasis C++20/Qt untuk migrasi JULE STUDIO dengan bas
 
 ## Status implementasi
 
-- **Sudah ada:** executable Qt Widgets dengan penguncian single-instance dan system tray (jendela dapat disembunyikan tanpa menghentikan server), navigasi native, direktori data pengguna, pengaturan non-rahasia dengan schema berversi/atomic save, game Labirin lokal dengan riwayat/leaderboard lokal atomik, Voting lokal dengan tally dan chat simulasi, serta Quiz lokal dengan timer, scoring 5/3/1, leaderboard, input soal JSON, dan chat simulasi. Voting dan Quiz terhubung ke subset API/overlay lokal.
+- **Sudah ada:** executable Qt Widgets dengan penguncian single-instance dan system tray (jendela dapat disembunyikan tanpa menghentikan server), navigasi native, direktori data pengguna, pengaturan non-rahasia dengan schema berversi/atomic save, Labirin lokal dengan riwayat/leaderboard atomik, Voting lokal, Quiz lokal, serta game survival Siapa dengan lobby, round schedule, eliminasi, scoring sesi, UI, API lokal, dan chat simulasi. Ketiga game interaktif selain Labirin terhubung ke subset state overlay.
 - **Dipertahankan:** 78 file OBS Browser Source di `resources/overlay/`.
-- **Belum ada:** WebSocket, backend/runtime umum, koneksi live TikTok/YouTube, bot/command router, autentikasi/cloud dan points, sinkronisasi, audio/TTS runtime, generator soal Gemini, dan game lain selain Labirin, Voting, dan Quiz lokal. Voting dan Quiz belum terhubung ke live chat atau reward points.
+- **Belum ada:** WebSocket, backend/runtime umum, koneksi live TikTok/YouTube, bot/command router umum, autentikasi/cloud, points persisten, sinkronisasi, audio/TTS runtime, generator soal Gemini, dan game selain Labirin, Voting, Quiz, serta Siapa. Chat game masih simulasi; reward Siapa belum disimpan atau dikirim ke layanan cloud.
 - **Jangan uninstall atau menghapus instalasi lama.** Belum ada migrasi data yang dijalankan.
 
 Rencana dan release gates lengkap ada di [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
@@ -32,7 +32,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Jika Qt berada di lokasi lain, sesuaikan `CMAKE_PREFIX_PATH`. Buka Developer PowerShell for VS 2022 agar toolchain MSVC tersedia.
 
-Workflow `.github/workflows/native-windows.yml` menyiapkan Qt 6.8.3 di GitHub Actions, menjalankan build dan seluruh target CTest yang dikonfigurasi, lalu mengunggah folder aplikasi hasil staging sebagai artifact. Run `50028994212` memvalidasi Voting sebelum irisan Quiz ditambahkan; build tag `v0.0.1` pada commit fondasi sebelumnya berhasil pada run `50021905244`. Build lokal belum dijalankan karena CMake, Qt, dan MSVC tidak tersedia di lingkungan kerja ini. Keberhasilan CI hanya memvalidasi fitur native yang telah dipindahkan, bukan parity fitur penuh dengan sumber 3.2.2.
+Workflow `.github/workflows/native-windows.yml` menyiapkan Qt 6.8.3 di GitHub Actions, menjalankan build dan seluruh target CTest yang dikonfigurasi, lalu mengunggah folder aplikasi hasil staging sebagai artifact. Run `50028994212` memvalidasi Voting sebelum irisan Quiz dan Siapa ditambahkan. Build lokal maupun status CI untuk commit migrasi terbaru belum dapat diverifikasi dari lingkungan ini; build tag `v0.0.1` pada commit fondasi sebelumnya berhasil pada run `50021905244`. Keberhasilan CI hanya memvalidasi fitur native yang telah dipindahkan, bukan parity fitur penuh dengan sumber 3.2.2.
 
 ## Data lokal
 
@@ -40,7 +40,7 @@ Shell native menyiapkan direktori aplikasi melalui `QStandardPaths::AppLocalData
 
 ## Overlay OBS
 
-Aset statis berada di `resources/overlay/` dan disajikan oleh server loopback saat aplikasi berjalan. URL OBS Browser Source yang aktif (port lokal dinamis) ditampilkan pada status bar. Server menyediakan health, subset API Labirin, state/leaderboard/statistik dari riwayat lokal, simulasi event chat/gift/member/follow, recent messages, Voting/Quiz state, dan SSE monitor/chat. Voting dikendalikan melalui `POST /api/voting/action` dengan `{"action":"start","options":"kopi,teh"}` atau `{"action":"stop"}`; pesan chat simulasi menjadi suara. Quiz memakai `POST /api/quiz/action` dengan `{"action":"start","questions":[{"clue":"Petunjuk","answer":"jawaban"}]}` atau `{"action":"stop"}`; jawaban dapat dikirim melalui `POST /api/chat/simulate` dengan `{"authorName":"viewer","message":"jawaban"}`. Halaman native Quiz juga menyediakan kontrol untuk mengirim chat simulasi. Health masih `degraded` sampai layanan data native tersedia. `/api/bot/simulate-chat` belum menjalankan command router. Riwayat lokal belum disinkronkan dengan cloud. Konektor live chat, WebSocket, serta kontrak backend lainnya belum tersedia.
+Aset statis berada di `resources/overlay/` dan disajikan oleh server loopback saat aplikasi berjalan. URL OBS Browser Source yang aktif (port lokal dinamis) ditampilkan pada status bar. Server menyediakan health, subset API Labirin, state/leaderboard/statistik lokal, simulasi event chat/gift/member/follow, recent messages, state Voting/Quiz/Siapa, dan SSE monitor/chat. Voting dikendalikan melalui `POST /api/voting/action`; Quiz melalui `POST /api/quiz/action`; Siapa melalui `POST /api/siapa/action` (start dengan optional `initiator` dan `lobbySeconds`, stop/reset). Pesan chat simulasi melalui `/api/chat/simulate` mengirimkan suara voting, jawaban Quiz, atau perintah Siapa seperti `!join`, `!kiri`, `!kanan`, dan `!pilih 1`. Halaman native game menyediakan kontrol untuk chat simulasi. Health masih `degraded` sampai layanan data native tersedia. `/api/bot/simulate-chat` belum menjalankan command router. Riwayat lokal belum disinkronkan dengan cloud. Konektor live chat, WebSocket, serta kontrak backend lainnya belum tersedia.
 
 ## Pengembangan
 

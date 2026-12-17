@@ -62,6 +62,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     resize(1180, 760);
     setMinimumSize(900, 600);
     localServer_.setCredentialStore(&credentialStore_);
+    localServer_.setSiapaEngine(&siapaEngine_);
     localServer_.setQuizEngine(&quizEngine_);
     localServer_.setVotingEngine(&votingEngine_);
     networkAccessManager_ = new QNetworkAccessManager(this);
@@ -79,6 +80,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         tr("Ringkasan"),
         tr("Live & Platform"),
         tr("Games & Commands"),
+        tr("Siapa"),
         tr("Tebak Kata"),
         tr("Voting"),
         tr("Media Share"),
@@ -92,9 +94,9 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         tr("Native Windows v%1 — port bertahap dari baseline 3.2.2.")
             .arg(QCoreApplication::applicationVersion()),
         {
-            tr("Shell Qt Widgets aktif; fitur runtime belum dipindahkan."),
+            tr("Sebagian game native lokal sudah tersedia; parity fitur penuh masih berlangsung."),
             tr("Data aplikasi: %1").arg(appDataDirectory_),
-            tr("Server overlay, health, Labirin, dan SSE aktif bila URL tampil di status bar.")
+            tr("Server overlay, Labirin, Siapa, Quiz, Voting, dan SSE aktif bila URL tampil di status bar.")
         },
         true));
     pages_->addWidget(createPage(
@@ -105,6 +107,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
             tr("Kontrak status, reconnect, normalisasi event, SSE, dan WebSocket perlu dipertahankan.")
         }));
     pages_->addWidget(createGamesPage());
+    pages_->addWidget(createSiapaPage());
     pages_->addWidget(createQuizPage());
     pages_->addWidget(createVotingPage());
     pages_->addWidget(createPage(
@@ -152,15 +155,34 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
             }
         }
         refreshLabirinGame();
+        refreshSiapaPage();
+        refreshQuizPage();
+        refreshVotingPage();
     });
     connect(&votingEngine_, &games::VotingEngine::stateChanged,
             this, &MainWindow::refreshVotingPage);
     connect(&votingEngine_, &games::VotingEngine::stateChanged,
             this, &MainWindow::refreshQuizPage);
+    connect(&votingEngine_, &games::VotingEngine::stateChanged,
+            this, &MainWindow::refreshSiapaPage);
+    connect(&votingEngine_, &games::VotingEngine::stateChanged,
+            this, &MainWindow::refreshLabirinGame);
     connect(&quizEngine_, &games::QuizEngine::stateChanged,
             this, &MainWindow::refreshQuizPage);
     connect(&quizEngine_, &games::QuizEngine::stateChanged,
             this, &MainWindow::refreshVotingPage);
+    connect(&quizEngine_, &games::QuizEngine::stateChanged,
+            this, &MainWindow::refreshSiapaPage);
+    connect(&quizEngine_, &games::QuizEngine::stateChanged,
+            this, &MainWindow::refreshLabirinGame);
+    connect(&siapaEngine_, &games::SiapaEngine::stateChanged,
+            this, &MainWindow::refreshSiapaPage);
+    connect(&siapaEngine_, &games::SiapaEngine::stateChanged,
+            this, &MainWindow::refreshQuizPage);
+    connect(&siapaEngine_, &games::SiapaEngine::stateChanged,
+            this, &MainWindow::refreshVotingPage);
+    connect(&siapaEngine_, &games::SiapaEngine::stateChanged,
+            this, &MainWindow::refreshLabirinGame);
 
     if (localServer_.listen()) {
         const QString overlayUrl = QStringLiteral("http://127.0.0.1:%1/overlay/")
@@ -300,6 +322,11 @@ QWidget *MainWindow::createGamesPage()
     layout->addLayout(content, 1);
 
     connect(labirinStartButton_, &QPushButton::clicked, this, [this] {
+        if (siapaEngine_.isActive() || quizEngine_.hasVisibleState() ||
+            votingEngine_.isActive() || votingEngine_.isShowingFinalResult()) {
+            labirinStatus_->setText(tr("Selesaikan game lain sebelum memulai Labirin."));
+            return;
+        }
         const auto result = labirinGame_.start("JULE STUDIO");
         if (!result.success) {
             labirinStatus_->setText(result.message);
@@ -363,8 +390,9 @@ QWidget *MainWindow::createVotingPage()
     layout->addWidget(votingPreview_, 1);
 
     connect(votingStartButton_, &QPushButton::clicked, this, [this] {
-        if (quizEngine_.hasVisibleState()) {
-            votingStatus_->setText(tr("Selesaikan Quiz sebelum memulai voting."));
+        if (labirinGame_.isActive() || quizEngine_.hasVisibleState() ||
+            siapaEngine_.isActive()) {
+            votingStatus_->setText(tr("Selesaikan game lain sebelum memulai voting."));
             return;
         }
         const auto result = votingEngine_.start(votingOptions_->text());
@@ -379,6 +407,142 @@ QWidget *MainWindow::createVotingPage()
 
     refreshVotingPage();
     return page;
+}
+
+QWidget *MainWindow::createSiapaPage()
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 28, 36, 24);
+    layout->setSpacing(12);
+
+    auto *heading = new QLabel(tr("Siapa Yang Akan Bertahan"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(22);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+
+    auto *description = new QLabel(
+        tr("Mode survival lokal: lobby, ronde eliminasi, tantangan chat, dan poin sesi. Live connector, TTS, cloud points, serta leaderboard persisten belum dipindahkan."),
+        page);
+    description->setWordWrap(true);
+    layout->addWidget(description);
+
+    auto *lobbyRow = new QHBoxLayout();
+    siapaLobbyDuration_ = new QSpinBox(page);
+    siapaLobbyDuration_->setRange(10, 300);
+    siapaLobbyDuration_->setValue(60);
+    siapaStartButton_ = new QPushButton(tr("Buka lobby"), page);
+    siapaStopButton_ = new QPushButton(tr("Hentikan"), page);
+    lobbyRow->addWidget(new QLabel(tr("Durasi pendaftaran (detik)"), page));
+    lobbyRow->addWidget(siapaLobbyDuration_);
+    lobbyRow->addWidget(siapaStartButton_);
+    lobbyRow->addWidget(siapaStopButton_);
+    lobbyRow->addStretch(1);
+    layout->addLayout(lobbyRow);
+
+    auto *chatSimulation = new QHBoxLayout();
+    siapaChatUser_ = new QLineEdit(page);
+    siapaChatUser_->setPlaceholderText(tr("Username chat"));
+    siapaChatMessage_ = new QLineEdit(page);
+    siapaChatMessage_->setPlaceholderText(tr("!join, !kiri, !kanan, atau !pilih 1-4"));
+    siapaSendChatButton_ = new QPushButton(tr("Kirim chat simulasi"), page);
+    chatSimulation->addWidget(siapaChatUser_);
+    chatSimulation->addWidget(siapaChatMessage_, 1);
+    chatSimulation->addWidget(siapaSendChatButton_);
+    layout->addLayout(chatSimulation);
+
+    siapaStatus_ = new QLabel(page);
+    layout->addWidget(siapaStatus_);
+    siapaPreview_ = new QPlainTextEdit(page);
+    siapaPreview_->setReadOnly(true);
+    siapaPreview_->setPlaceholderText(tr("State lobby, ronde, dan hasil akan tampil di sini."));
+    layout->addWidget(siapaPreview_, 1);
+
+    connect(siapaStartButton_, &QPushButton::clicked, this, [this] {
+        if (labirinGame_.isActive() || votingEngine_.isActive() ||
+            votingEngine_.isShowingFinalResult() ||
+            quizEngine_.hasVisibleState()) {
+            siapaStatus_->setText(tr("Selesaikan game lain sebelum membuka lobby Siapa."));
+            return;
+        }
+        const auto result = siapaEngine_.startLobby(
+            tr("Operator lokal"), siapaLobbyDuration_->value());
+        if (!result.success) {
+            siapaStatus_->setText(result.message);
+        }
+    });
+    connect(siapaStopButton_, &QPushButton::clicked, this, [this] {
+        const auto result = siapaEngine_.stop();
+        if (!result.success) {
+            siapaStatus_->setText(result.message);
+        }
+    });
+    connect(siapaSendChatButton_, &QPushButton::clicked, this, [this] {
+        const QString user = siapaChatUser_->text().trimmed();
+        const QString message = siapaChatMessage_->text().trimmed();
+        if (!siapaEngine_.isActive() || user.isEmpty() || message.isEmpty()) {
+            siapaStatus_->setText(
+                tr("Buka lobby dan isi username serta pesan sebelum mengirim chat."));
+            return;
+        }
+
+        QNetworkRequest request(QUrl(QStringLiteral("http://127.0.0.1:%1/api/chat/simulate")
+            .arg(localServer_.port())));
+        request.setHeader(
+            QNetworkRequest::ContentTypeHeader,
+            QStringLiteral("application/json"));
+        const QByteArray body = QJsonDocument(QJsonObject{
+            {"authorName", user},
+            {"message", message}
+        }).toJson(QJsonDocument::Compact);
+        QNetworkReply *reply = networkAccessManager_->post(request, body);
+        connect(reply, &QNetworkReply::finished, this, [this, reply] {
+            const QByteArray responseBody = reply->readAll();
+            if (reply->error() != QNetworkReply::NoError) {
+                siapaStatus_->setText(
+                    tr("Chat simulasi gagal dikirim: %1").arg(reply->errorString()));
+            } else {
+                const QJsonObject response =
+                    QJsonDocument::fromJson(responseBody).object();
+                const QJsonObject action = response.value("siapaAction").toObject();
+                siapaStatus_->setText(action.value("message").toString(
+                    tr("Chat simulasi diterima.")));
+            }
+            reply->deleteLater();
+        });
+    });
+
+    refreshSiapaPage();
+    return page;
+}
+
+void MainWindow::refreshSiapaPage()
+{
+    if (!siapaStatus_ || !siapaPreview_) {
+        return;
+    }
+
+    const QVariantMap state = siapaEngine_.publicState();
+    siapaPreview_->setPlainText(QString::fromUtf8(
+        QJsonDocument::fromVariant(QVariant(state)).toJson(QJsonDocument::Indented)));
+    siapaStartButton_->setEnabled(
+        !siapaEngine_.isActive() &&
+        !labirinGame_.isActive() &&
+        !votingEngine_.isActive() &&
+        !votingEngine_.isShowingFinalResult() &&
+        !quizEngine_.hasVisibleState());
+    siapaStopButton_->setEnabled(siapaEngine_.isActive());
+    siapaSendChatButton_->setEnabled(siapaEngine_.isActive());
+    siapaLobbyDuration_->setEnabled(!siapaEngine_.isActive());
+    siapaStatus_->setText(
+        tr("Status: %1 • Pemain: %2 • Bertahan: %3 • Ronde: %4/%5")
+            .arg(state.value("status").toString())
+            .arg(state.value("players").toInt())
+            .arg(state.value("alive").toInt())
+            .arg(state.value("round").toInt())
+            .arg(state.value("totalRounds").toInt()));
 }
 
 QWidget *MainWindow::createQuizPage()
@@ -441,8 +605,9 @@ QWidget *MainWindow::createQuizPage()
             quizStatus_->setText(tr("Soal harus berupa JSON array yang valid."));
             return;
         }
-        if (votingEngine_.isActive() || votingEngine_.isShowingFinalResult()) {
-            quizStatus_->setText(tr("Selesaikan voting sebelum memulai Quiz."));
+        if (labirinGame_.isActive() || votingEngine_.isActive() ||
+            votingEngine_.isShowingFinalResult() || siapaEngine_.isActive()) {
+            quizStatus_->setText(tr("Selesaikan game lain sebelum memulai Quiz."));
             return;
         }
         const auto result = quizEngine_.start(document.array().toVariantList());
@@ -512,6 +677,8 @@ void MainWindow::refreshQuizPage()
     quizStartButton_->setEnabled(
         !quizEngine_.isActive() &&
         !quizEngine_.hasVisibleState() &&
+        !siapaEngine_.isActive() &&
+        !labirinGame_.isActive() &&
         !votingEngine_.isActive() &&
         !votingEngine_.isShowingFinalResult());
     quizStopButton_->setEnabled(quizEngine_.hasVisibleState());
@@ -535,7 +702,11 @@ void MainWindow::refreshVotingPage()
     votingPreview_->setPlainText(QString::fromUtf8(
         QJsonDocument::fromVariant(QVariant(state)).toJson(QJsonDocument::Indented)));
     votingStartButton_->setEnabled(
-        !votingEngine_.isActive() && !quizEngine_.hasVisibleState());
+        !votingEngine_.isActive() &&
+        !votingEngine_.isShowingFinalResult() &&
+        !quizEngine_.hasVisibleState() &&
+        !siapaEngine_.isActive() &&
+        !labirinGame_.isActive());
     votingStopButton_->setEnabled(votingEngine_.isActive());
     if (votingEngine_.isActive()) {
         votingStatus_->setText(tr("Voting aktif."));
@@ -582,7 +753,12 @@ void MainWindow::refreshLabirinGame()
         .arg(state.value("totalPlayers").toInt())
         .arg(state.value("countdown").toInt())
         .arg(state.value("elapsedSeconds").toDouble(), 0, 'f', 1));
-    labirinStartButton_->setEnabled(!labirinGame_.isActive());
+    labirinStartButton_->setEnabled(
+        !labirinGame_.isActive() &&
+        !siapaEngine_.isActive() &&
+        !quizEngine_.hasVisibleState() &&
+        !votingEngine_.isActive() &&
+        !votingEngine_.isShowingFinalResult());
     labirinStopButton_->setEnabled(labirinGame_.isActive());
     labirinJoinButton_->setEnabled(labirinGame_.isLobby());
     labirinMoveButton_->setEnabled(labirinGame_.isPlaying());

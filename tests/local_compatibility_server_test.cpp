@@ -97,6 +97,7 @@ private slots:
     void rejectsCrossOriginActions();
     void rejectsTraversalPaths();
     void acceptsFragmentedLargeRequestBodies();
+    void startsSiapaAndRoutesSimulatedPlayerCommands();
     void quizConsumesSimulatedChatAndPublishesOverlayState();
     void votesFromChatAndPublishesResultsToOverlays();
     void streamsOverlayStateOverSse();
@@ -358,6 +359,72 @@ void LocalCompatibilityServerTest::quizConsumesSimulatedChatAndPublishesOverlayS
             "/api/quiz/action",
             R"({"action":"start","questions":[{"clue":"A fruit","answer":"apple"}]})"));
     QVERIFY(blockedQuiz.startsWith("HTTP/1.1 409 Conflict"));
+}
+
+void LocalCompatibilityServerTest::startsSiapaAndRoutesSimulatedPlayerCommands()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::games::SiapaEngine siapaEngine;
+    jule::games::QuizEngine quizEngine;
+    jule::games::VotingEngine votingEngine;
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    server.setSiapaEngine(&siapaEngine);
+    server.setQuizEngine(&quizEngine);
+    server.setVotingEngine(&votingEngine);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray started = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/siapa/action",
+            R"({"action":"start","initiator":"local-test","lobbySeconds":10})"));
+    QVERIFY(started.startsWith("HTTP/1.1 200 OK"));
+    QVERIFY(QJsonDocument::fromJson(responseBody(started))
+        .object().value("success").toBool());
+
+    const QByteArray state = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/state/overlay.json"));
+    QVERIFY(state.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject statePayload = QJsonDocument::fromJson(responseBody(state)).object();
+    QCOMPARE(statePayload.value("mode").toString(), QString("siapa"));
+    QCOMPARE(statePayload.value("status").toString(), QString("lobby"));
+
+    const QByteArray joined = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/chat/simulate",
+            R"({"authorName":"viewer-one","message":"!join"})"));
+    QVERIFY(joined.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject joinPayload = QJsonDocument::fromJson(responseBody(joined)).object();
+    QCOMPARE(joinPayload.value("siapaAction").toObject()
+        .value("accepted").toBool(), true);
+    QCOMPARE(siapaEngine.publicState().value("players").toInt(), 1);
+
+    const QByteArray blockedQuiz = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/quiz/action",
+            R"({"action":"start","questions":[{"clue":"Fruit","answer":"apple"}]})"));
+    QVERIFY(blockedQuiz.startsWith("HTTP/1.1 409 Conflict"));
+
+    const QByteArray stopped = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/siapa/action",
+            R"({"action":"stop"})"));
+    QVERIFY(stopped.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(siapaEngine.status(), QString("idle"));
 }
 
 void LocalCompatibilityServerTest::streamsOverlayStateOverSse()

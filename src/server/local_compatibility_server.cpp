@@ -201,6 +201,19 @@ void LocalCompatibilityServer::setCredentialStore(CredentialStore *credentialSto
     credentialStore_ = credentialStore;
 }
 
+void LocalCompatibilityServer::setSiapaEngine(games::SiapaEngine *siapaEngine)
+{
+    if (siapaEngine_) {
+        disconnect(siapaEngine_, &games::SiapaEngine::stateChanged,
+                   this, &LocalCompatibilityServer::publishOverlayState);
+    }
+    siapaEngine_ = siapaEngine;
+    if (siapaEngine_) {
+        connect(siapaEngine_, &games::SiapaEngine::stateChanged,
+                this, &LocalCompatibilityServer::publishOverlayState);
+    }
+}
+
 void LocalCompatibilityServer::setQuizEngine(games::QuizEngine *quizEngine)
 {
     if (quizEngine_) {
@@ -478,6 +491,10 @@ void LocalCompatibilityServer::dispatch(
             serveLabirinAction(socket, request.body);
             return;
         }
+        if (path == "/api/siapa/action") {
+            serveSiapaAction(socket, request.body);
+            return;
+        }
         if (path == "/api/voting/action") {
             serveVotingAction(socket, request.body);
             return;
@@ -663,6 +680,13 @@ void LocalCompatibilityServer::serveLabirinAction(
     QVariantMap result;
 
     if (action == "start") {
+        if ((siapaEngine_ && siapaEngine_->isActive()) ||
+            (quizEngine_ && quizEngine_->hasVisibleState()) ||
+            (votingEngine_ &&
+             (votingEngine_->isActive() || votingEngine_->isShowingFinalResult()))) {
+            reject(socket, 409, "another_game_active");
+            return;
+        }
         int size = 21;
         const QJsonValue sizeValue = input.value("size");
         if (!sizeValue.isUndefined()) {
@@ -768,6 +792,11 @@ void LocalCompatibilityServer::serveVotingAction(
 
     const QString action = input.value("action").toString();
     if (action == "start") {
+        if (gameEngine_.isActive() ||
+            (siapaEngine_ && siapaEngine_->isActive())) {
+            reject(socket, 409, "another_game_active");
+            return;
+        }
         if (quizEngine_ && quizEngine_->hasVisibleState()) {
             reject(socket, 409, "another_game_active");
             return;
@@ -813,6 +842,91 @@ void LocalCompatibilityServer::serveVotingAction(
     reject(socket, 400, "invalid_voting_action");
 }
 
+void LocalCompatibilityServer::serveSiapaAction(
+    QTcpSocket *socket,
+    const QByteArray &body)
+{
+    if (!siapaEngine_) {
+        reject(socket, 503, "siapa_unavailable");
+        return;
+    }
+
+    const QJsonDocument document = QJsonDocument::fromJson(body);
+    if (!document.isObject()) {
+        reject(socket, 400, "invalid_json");
+        return;
+    }
+    const QJsonObject input = document.object();
+    for (const QString &key : input.keys()) {
+        if (key != "action" && key != "initiator" && key != "lobbySeconds") {
+            reject(socket, 400, "unsupported_siapa_field");
+            return;
+        }
+    }
+    if (!input.value("action").isString()) {
+        reject(socket, 400, "invalid_siapa_action");
+        return;
+    }
+
+    const QString action = input.value("action").toString();
+    if (action == "start") {
+        if (siapaEngine_->isActive()) {
+            reject(socket, 409, "siapa_already_active");
+            return;
+        }
+        if (gameEngine_.isActive() ||
+            (votingEngine_ &&
+             (votingEngine_->isActive() || votingEngine_->isShowingFinalResult())) ||
+            (quizEngine_ && quizEngine_->hasVisibleState())) {
+            reject(socket, 409, "another_game_active");
+            return;
+        }
+        int lobbySeconds = 60;
+        const QJsonValue seconds = input.value("lobbySeconds");
+        if (!seconds.isUndefined()) {
+            if (!seconds.isDouble() || seconds.toInt(-1) < 10 ||
+                seconds.toInt(-1) > 300) {
+                reject(socket, 400, "invalid_siapa_lobby_seconds");
+                return;
+            }
+            lobbySeconds = seconds.toInt();
+        }
+        if (!input.value("initiator").isUndefined() &&
+            !input.value("initiator").isString()) {
+            reject(socket, 400, "invalid_siapa_initiator");
+            return;
+        }
+        const games::SiapaResult result = siapaEngine_->startLobby(
+            input.value("initiator").toString(QStringLiteral("Local operator")),
+            lobbySeconds);
+        respondJson(socket, 200, {
+            {"success", result.success},
+            {"message", result.message}
+        });
+        return;
+    }
+    if (action == "stop" || action == "reset") {
+        if (!input.value("initiator").isUndefined() ||
+            !input.value("lobbySeconds").isUndefined()) {
+            reject(socket, 400, "unsupported_siapa_field");
+            return;
+        }
+        const games::SiapaResult result = action == "stop"
+            ? siapaEngine_->stop()
+            : siapaEngine_->reset();
+        if (!result.success) {
+            reject(socket, 409, "siapa_not_active");
+            return;
+        }
+        respondJson(socket, 200, {
+            {"success", true},
+            {"message", result.message}
+        });
+        return;
+    }
+    reject(socket, 400, "invalid_siapa_action");
+}
+
 void LocalCompatibilityServer::serveQuizAction(
     QTcpSocket *socket,
     const QByteArray &body)
@@ -845,8 +959,10 @@ void LocalCompatibilityServer::serveQuizAction(
             reject(socket, 409, "quiz_already_active");
             return;
         }
-        if (votingEngine_ &&
-            (votingEngine_->isActive() || votingEngine_->isShowingFinalResult())) {
+        if (gameEngine_.isActive() ||
+            (votingEngine_ &&
+             (votingEngine_->isActive() || votingEngine_->isShowingFinalResult())) ||
+            (siapaEngine_ && siapaEngine_->isActive())) {
             reject(socket, 409, "another_game_active");
             return;
         }
@@ -1346,6 +1462,7 @@ void LocalCompatibilityServer::serveChatSimulation(
     };
 
     games::QuizAnswerResult quizAnswer;
+    QVariantMap siapaAction;
     if (chatMessages_.size() == kMaximumChatMessages) {
         chatMessages_.remove(0);
     }
@@ -1356,6 +1473,25 @@ void LocalCompatibilityServer::serveChatSimulation(
     } else if (quizEngine_ && quizEngine_->isActive() &&
                !botRoute && eventType == "chat") {
         quizAnswer = quizEngine_->checkAnswer(authorName, message);
+    } else if (siapaEngine_ && siapaEngine_->isActive() &&
+               !botRoute && eventType == "chat") {
+        const QString command = message.trimmed().toLower();
+        if (command == "!join" || command == "!gabung" || command == "!masuk") {
+            const games::SiapaResult joined = siapaEngine_->join(authorName);
+            siapaAction = QVariantMap{
+                {"accepted", joined.success},
+                {"message", joined.message}
+            };
+        } else if (command == "!kiri" || command == "!kanan" ||
+                   command.startsWith("!pilih")) {
+            const bool accepted = siapaEngine_->handlePlayerInput(authorName, command);
+            siapaAction = QVariantMap{
+                {"accepted", accepted},
+                {"message", accepted
+                     ? QStringLiteral("Pilihan Siapa diterima.")
+                     : QStringLiteral("Pilihan tidak valid untuk ronde ini.")}
+            };
+        }
     }
     publishChatEvent("message", item);
     QVariantMap response = {
@@ -1372,6 +1508,9 @@ void LocalCompatibilityServer::serveChatSimulation(
             {"points", quizAnswer.points},
             {"rank", quizAnswer.rank}
         });
+    }
+    if (!siapaAction.isEmpty()) {
+        response.insert("siapaAction", siapaAction);
     }
     if (botRoute) {
         response.insert("botProcessed", false);
@@ -1750,6 +1889,11 @@ void LocalCompatibilityServer::openEventStream(QTcpSocket *socket, const QUrl &u
 
 QVariantMap LocalCompatibilityServer::currentOverlayState() const
 {
+    if (siapaEngine_ && siapaEngine_->isActive()) {
+        QVariantMap state = siapaEngine_->publicState();
+        state.insert("mode", QStringLiteral("siapa"));
+        return state;
+    }
     if (votingEngine_ &&
         (votingEngine_->isActive() || votingEngine_->isShowingFinalResult())) {
         return votingEngine_->publicState();

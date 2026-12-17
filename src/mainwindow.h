@@ -4,6 +4,7 @@
 #include "games/labirin/labirin_game_engine.h"
 #include "games/labirin/labirin_history_store.h"
 #include "games/quiz/quiz_engine.h"
+#include "games/siapa/siapa_engine.h"
 #include "games/voting/voting_engine.h"
 #include "server/local_compatibility_server.h"
 #include "settings_store.h"
@@ -48,6 +49,7 @@ private:
         bool readyPage = false);
     QWidget *createSettingsPage();
     QWidget *createGamesPage();
+    QWidget *createSiapaPage();
     QWidget *createQuizPage();
     QWidget *createVotingPage();
     void applySettings(const AppSettings &settings);
@@ -55,6 +57,7 @@ private:
     void refreshCredentialStatus();
     void refreshLabirinGame();
     void refreshLabirinHistory();
+    void refreshSiapaPage();
     void refreshQuizPage();
     void refreshVotingPage();
     void joinLabirinPlayer();
@@ -66,6 +69,7 @@ private:
     AppSettings settings_;
     labirin::LabirinHistoryStore labirinHistoryStore_;
     labirin::LabirinGameEngine labirinGame_;
+    games::SiapaEngine siapaEngine_;
     games::QuizEngine quizEngine_;
     games::VotingEngine votingEngine_;
     LocalCompatibilityServer localServer_;
@@ -91,9 +95,14 @@ private:
     QComboBox *voiceSpeed_ = nullptr;
     QLabel *settingsStatus_ = nullptr;
     QLabel *labirinStatus_ = nullptr;
+    QLabel *siapaStatus_ = nullptr;
     QLabel *quizStatus_ = nullptr;
     QLabel *votingStatus_ = nullptr;
     QLineEdit *votingOptions_ = nullptr;
+    QLineEdit *siapaChatUser_ = nullptr;
+    QLineEdit *siapaChatMessage_ = nullptr;
+    QSpinBox *siapaLobbyDuration_ = nullptr;
+    QPlainTextEdit *siapaPreview_ = nullptr;
     QLineEdit *quizChatUser_ = nullptr;
     QLineEdit *quizChatMessage_ = nullptr;
     QPlainTextEdit *votingPreview_ = nullptr;
@@ -113,6 +122,9 @@ private:
     QPushButton *quizSendChatButton_ = nullptr;
     QPushButton *votingStartButton_ = nullptr;
     QPushButton *votingStopButton_ = nullptr;
+    QPushButton *siapaStartButton_ = nullptr;
+    QPushButton *siapaStopButton_ = nullptr;
+    QPushButton *siapaSendChatButton_ = nullptr;
     QNetworkAccessManager *networkAccessManager_ = nullptr;
 };
 

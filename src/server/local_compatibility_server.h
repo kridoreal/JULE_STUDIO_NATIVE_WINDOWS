@@ -4,6 +4,7 @@
 #include "games/labirin/labirin_game_engine.h"
 #include "games/labirin/labirin_history_store.h"
 #include "games/quiz/quiz_engine.h"
+#include "games/siapa/siapa_engine.h"
 #include "games/voting/voting_engine.h"
 #include "settings_store.h"
 
@@ -40,6 +41,7 @@ public:
     quint16 port() const;
     QString errorString() const;
     void setCredentialStore(CredentialStore *credentialStore);
+    void setSiapaEngine(games::SiapaEngine *siapaEngine);
     void setQuizEngine(games::QuizEngine *quizEngine);
     void setVotingEngine(games::VotingEngine *votingEngine);
 
@@ -70,6 +72,7 @@ private:
         const QByteArray &body,
         bool botRoute = false);
     void serveLabirinAction(QTcpSocket *socket, const QByteArray &body);
+    void serveSiapaAction(QTcpSocket *socket, const QByteArray &body);
     void serveQuizAction(QTcpSocket *socket, const QByteArray &body);
     void serveVotingAction(QTcpSocket *socket, const QByteArray &body);
     void openChatEventStream(QTcpSocket *socket);
@@ -94,6 +97,7 @@ private:
     void reject(QTcpSocket *socket, int statusCode, const QString &reason);
 
     labirin::LabirinGameEngine &gameEngine_;
+    games::SiapaEngine *siapaEngine_ = nullptr;
     games::QuizEngine *quizEngine_ = nullptr;
     games::VotingEngine *votingEngine_ = nullptr;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
