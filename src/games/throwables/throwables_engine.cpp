@@ -451,6 +451,86 @@ QVariantMap ThrowablesEngine::observePlayer(
     return player;
 }
 
+QVariantMap ThrowablesEngine::resolveActivePlayer(
+    const QString &rawTarget, const QString &senderPlatform,
+    const QString &senderPlatformUserId) const
+{
+    const QString raw = rawTarget.trimmed();
+    const QRegularExpression prefixPattern(
+        QStringLiteral("^(tiktok|tt|youtube|yt|simulasi)\\s*:\\s*(.+)$"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch prefixMatch = prefixPattern.match(raw);
+    QString platformHint;
+    QString query = raw;
+    if (prefixMatch.hasMatch()) {
+        platformHint = normalizedPlatform(prefixMatch.captured(1));
+        query = prefixMatch.captured(2).trimmed();
+    }
+    while (query.startsWith(QLatin1Char('@'))) query.remove(0, 1);
+    const QString cleanQuery = query.trimmed().toLower();
+    if (cleanQuery.isEmpty()) {
+        return {
+            {"status", "invalid_target"},
+            {"reason", "empty_target"},
+            {"candidates", QVariantList{}}
+        };
+    }
+
+    QVariantList candidates;
+    for (const QVariantMap &player : activePlayers_) {
+        if (!platformHint.isEmpty() &&
+            player.value("platform").toString() != platformHint) {
+            continue;
+        }
+        const auto matches = [&cleanQuery](const QString &value) {
+            QString clean = value.trimmed();
+            while (clean.startsWith(QLatin1Char('@'))) clean.remove(0, 1);
+            return clean.compare(cleanQuery, Qt::CaseInsensitive) == 0;
+        };
+        if (matches(player.value("username").toString()) ||
+            matches(player.value("displayName").toString()) ||
+            matches(player.value("platformUserId").toString())) {
+            QVariantMap candidate = player;
+            candidate.insert("source", "simulation");
+            candidates.push_back(candidate);
+        }
+    }
+    if (candidates.isEmpty()) {
+        return {
+            {"status", "not_found"},
+            {"platformHint", platformHint.isEmpty() ? QVariant() : QVariant(platformHint)},
+            {"query", query},
+            {"candidates", candidates}
+        };
+    }
+    if (candidates.size() > 1) {
+        return {
+            {"status", "ambiguous"},
+            {"query", query},
+            {"candidates", candidates}
+        };
+    }
+
+    const QVariantMap target = candidates.first().toMap();
+    const QString senderPlatformNormalized = normalizedPlatform(senderPlatform);
+    const QString senderKey = senderPlatformNormalized.isEmpty() ||
+            senderPlatformUserId.trimmed().isEmpty()
+        ? QString()
+        : playerKey(senderPlatformNormalized, senderPlatformUserId);
+    if (!senderKey.isEmpty() && senderKey == target.value("key").toString()) {
+        return {
+            {"status", "self_throw"},
+            {"target", target},
+            {"candidates", candidates}
+        };
+    }
+    return {
+        {"status", "found"},
+        {"player", target},
+        {"candidates", candidates}
+    };
+}
+
 QVariantMap ThrowablesEngine::resolvePlayerCoordinates(
     const QString &platform, const QString &platformUserId,
     const QString &aspect, int preferredOffset) const

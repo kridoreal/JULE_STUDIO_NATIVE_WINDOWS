@@ -365,6 +365,11 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
         streamData += eventStream.readAll();
     }
     QVERIFY(streamData.contains("event: throwable-settings"));
+    const QByteArray enableThrowables = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/throwables/settings",
+            R"({"enabled":true})"));
+    QVERIFY(enableThrowables.startsWith("HTTP/1.1 200 OK"));
     const QByteArray savedPosition = sendRequest(
         server.port(),
         requestFor(server.port(), "POST", "/api/throwables/positions",
@@ -388,6 +393,7 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
         server.port(),
         requestFor(server.port(), "POST", "/api/chat/simulate",
             R"({"platform":"tiktok","authorName":"viewer","message":"!iteminfo sandal"})"));
+    QVERIFY(itemInfo.startsWith("HTTP/1.1 200 OK"));
     const QJsonObject itemInfoResult = QJsonDocument::fromJson(
         responseBody(itemInfo)).object().value("throwablesCommand").toObject();
     QCOMPARE(itemInfoResult.value("success").toBool(), true);
@@ -398,22 +404,49 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
         requestFor(server.port(), "POST", "/api/chat/simulate",
             R"({"platform":"tiktok","authorName":"viewer","message":"!lempar @host sandal"})"));
     QVERIFY(unavailableThrow.startsWith("HTTP/1.1 200 OK"));
-    const QJsonObject unavailableThrowResult = QJsonDocument::fromJson(
+    const QJsonObject unresolvedThrowResult = QJsonDocument::fromJson(
         responseBody(unavailableThrow)).object().value("throwablesCommand").toObject();
+    QCOMPARE(unresolvedThrowResult.value("success").toBool(), false);
+    QCOMPARE(unresolvedThrowResult.value("reason").toString(),
+             QString("target_not_found"));
+    const QByteArray simulatedTarget = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"youtube","authorName":"host","message":"hello"})"));
+    QVERIFY(simulatedTarget.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray pointsUnavailableThrow = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"tiktok","authorName":"viewer","message":"!lempar @host sandal"})"));
+    QVERIFY(pointsUnavailableThrow.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject unavailableThrowResult = QJsonDocument::fromJson(
+        responseBody(pointsUnavailableThrow)).object().value("throwablesCommand").toObject();
     QCOMPARE(unavailableThrowResult.value("success").toBool(), false);
     QCOMPARE(unavailableThrowResult.value("reason").toString(),
              QString("points_service_unavailable"));
+    const QByteArray selfThrow = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"tiktok","authorName":"viewer","message":"!lempar @viewer sandal"})"));
+    QVERIFY(selfThrow.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject selfThrowResult = QJsonDocument::fromJson(
+        responseBody(selfThrow)).object().value("throwablesCommand").toObject();
+    QCOMPARE(selfThrowResult.value("reason").toString(), QString("self_throw"));
     const QByteArray players = sendRequest(
         server.port(), requestFor(server.port(), "GET", "/api/throwables/players"));
     QVERIFY(players.startsWith("HTTP/1.1 200 OK"));
     const QJsonObject playersPayload =
         QJsonDocument::fromJson(responseBody(players)).object();
     QCOMPARE(playersPayload.value("customPositions").toObject().size(), 1);
-    QCOMPARE(playersPayload.value("players").toArray().size(), 1);
-    QCOMPARE(playersPayload.value("players").toArray().first().toObject()
-        .value("key").toString(), QString("tiktok:viewer"));
-    QCOMPARE(playersPayload.value("players").toArray().first().toObject()
-        .value("source").toString(), QString("simulation"));
+    QCOMPARE(playersPayload.value("players").toArray().size(), 2);
+    bool viewerFound = false;
+    for (const QJsonValue &playerValue : playersPayload.value("players").toArray()) {
+        const QJsonObject player = playerValue.toObject();
+        if (player.value("key").toString() == "tiktok:viewer") {
+            viewerFound = player.value("source").toString() == "simulation";
+        }
+    }
+    QVERIFY(viewerFound);
     const QByteArray testThrow = sendRequest(
         server.port(),
         requestFor(server.port(), "POST", "/api/throwables/test",

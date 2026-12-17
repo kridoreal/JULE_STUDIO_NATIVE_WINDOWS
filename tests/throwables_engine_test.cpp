@@ -19,6 +19,7 @@ private slots:
     void emptyCatalogReseedsDefaultsAndPreservesSettings();
     void testThrowDispatchesOverlayCompatibleEvent();
     void tracksSimulatedPlayersByPlatformIdentity();
+    void resolvesTargetsWithPlatformHints();
     void playerPositionsPersistClampAndDelete();
     void testThrowQueueHonorsCapacityAndConcurrency();
     void upgradesVersionOneStoreWithoutDroppingSettings();
@@ -252,6 +253,34 @@ void ThrowablesEngineTest::tracksSimulatedPlayersByPlatformIdentity()
              QString("viewer_new"));
     QVERIFY(engine.observePlayer(
         "twitch", "external-1", "external", "External", "chat").isEmpty());
+}
+
+void ThrowablesEngineTest::resolvesTargetsWithPlatformHints()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::games::ThrowablesEngine engine(directory.filePath("throwables.json"));
+    engine.observePlayer("tiktok", "tt-1", "alex", "Alex", "chat");
+    engine.observePlayer("youtube", "yt-1", "alex", "Alex", "chat");
+
+    const QVariantMap ambiguous =
+        engine.resolveActivePlayer("@Alex", "simulasi", "sender");
+    QCOMPARE(ambiguous.value("status").toString(), QString("ambiguous"));
+    QCOMPARE(ambiguous.value("candidates").toList().size(), 2);
+
+    const QVariantMap resolved =
+        engine.resolveActivePlayer("tt:@alex", "youtube", "sender");
+    QCOMPARE(resolved.value("status").toString(), QString("found"));
+    QCOMPARE(resolved.value("player").toMap().value("key").toString(),
+             QString("tiktok:tt-1"));
+
+    const QVariantMap self =
+        engine.resolveActivePlayer("tiktok:alex", "tt", "TT-1");
+    QCOMPARE(self.value("status").toString(), QString("self_throw"));
+    QCOMPARE(engine.resolveActivePlayer("", "tiktok", "sender")
+                 .value("status").toString(), QString("invalid_target"));
+    QCOMPARE(engine.resolveActivePlayer("@missing", "tiktok", "sender")
+                 .value("status").toString(), QString("not_found"));
 }
 
 void ThrowablesEngineTest::testThrowQueueHonorsCapacityAndConcurrency()

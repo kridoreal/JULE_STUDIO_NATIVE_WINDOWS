@@ -47,6 +47,9 @@ public:
     QVariantMap observePlayer(const QString &platform, const QString &platformUserId,
                               const QString &username, const QString &displayName,
                               const QString &sourceEvent);
+    QVariantMap resolveActivePlayer(const QString &rawTarget,
+                                    const QString &senderPlatform,
+                                    const QString &senderPlatformUserId) const;
 
 signals:
     void stateChanged();

@@ -2067,6 +2067,16 @@ void LocalCompatibilityServer::serveChatSimulation(
             QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
         const QString verb = commandParts.isEmpty()
             ? QString() : commandParts.first().toLower();
+        const auto findItem = [this](const QString &query) {
+            for (const QVariant &entry : throwablesEngine_->listItems()) {
+                const QVariantMap item = entry.toMap();
+                if (item.value("id").toString().compare(query, Qt::CaseInsensitive) == 0 ||
+                    item.value("name").toString().compare(query, Qt::CaseInsensitive) == 0) {
+                    return item;
+                }
+            }
+            return QVariantMap{};
+        };
         if (verb == "!item" || verb == "!items") {
             const QVariantList items = throwablesEngine_->listItems(true);
             QStringList summaries;
@@ -2095,15 +2105,7 @@ void LocalCompatibilityServer::serveChatSimulation(
                     {"message", "Gunakan: !iteminfo <nama_item> (contoh: !iteminfo sandal)."}
                 };
             } else {
-                QVariantMap selectedItem;
-                for (const QVariant &entry : throwablesEngine_->listItems()) {
-                    const QVariantMap item = entry.toMap();
-                    if (item.value("id").toString().compare(query, Qt::CaseInsensitive) == 0 ||
-                        item.value("name").toString().compare(query, Qt::CaseInsensitive) == 0) {
-                        selectedItem = item;
-                        break;
-                    }
-                }
+                const QVariantMap selectedItem = findItem(query);
                 if (selectedItem.isEmpty()) {
                     throwablesCommand = {
                         {"handled", true}, {"success", false},
@@ -2137,14 +2139,129 @@ void LocalCompatibilityServer::serveChatSimulation(
                     };
                 }
             }
-        } else if (verb == "!lempar" || verb == "!saldo") {
-            const QString messageText = verb == "!lempar"
-                ? QStringLiteral("Lempar live belum aktif karena konektor live dan layanan points belum dipindahkan. Tes animasi lokal tersedia melalui /api/throwables/test.")
-                : QStringLiteral("Saldo belum tersedia karena layanan points belum dipindahkan.");
+        } else if (verb == "!lempar") {
+            const QString help = QStringLiteral(
+                "Panduan Throwables: ketik !lempar @username nama_item (contoh: !lempar @budi sandal). Untuk username sama lintas platform pakai tt:@user atau yt:@user. Perintah lain: !item, !iteminfo <item>, !saldo.");
+            if (!throwablesEngine_->settings().value("enabled").toBool()) {
+                throwablesCommand = {
+                    {"handled", true}, {"success", false},
+                    {"reason", "system_disabled"},
+                    {"message", "Fitur Throwables sedang dinonaktifkan oleh streamer."}
+                };
+            } else if (commandParts.size() == 1 ||
+                       (commandParts.size() == 2 &&
+                        QStringList{"help", "panduan", "bantuan", "?"}
+                            .contains(commandParts.at(1).toLower()))) {
+                throwablesCommand = {
+                    {"handled", true}, {"success", true},
+                    {"reason", "help"}, {"message", help}
+                };
+            } else if (commandParts.size() < 3) {
+                throwablesCommand = {
+                    {"handled", true}, {"success", false},
+                    {"reason", "invalid_syntax"},
+                    {"message", QStringLiteral("Format !lempar kurang lengkap. %1").arg(help)}
+                };
+            } else {
+                QString rawTarget = commandParts.at(1);
+                QString itemQuery = commandParts.mid(2).join(QLatin1Char(' ')).trimmed();
+                const QRegularExpression targetPattern(
+                    QStringLiteral("^(?:@|tt:|tiktok:|yt:|youtube:|simulasi:)"),
+                    QRegularExpression::CaseInsensitiveOption);
+                if (!targetPattern.match(commandParts.at(1)).hasMatch() &&
+                    targetPattern.match(commandParts.at(2)).hasMatch() &&
+                    !findItem(commandParts.at(1)).isEmpty()) {
+                    rawTarget = commandParts.at(2);
+                    itemQuery = commandParts.at(1);
+                    const QString remaining = commandParts.mid(3).join(QLatin1Char(' ')).trimmed();
+                    if (!remaining.isEmpty()) {
+                        itemQuery += QLatin1Char(' ');
+                        itemQuery += remaining;
+                    }
+                }
+                const QVariantMap selectedItem = findItem(itemQuery);
+                if (selectedItem.isEmpty()) {
+                    throwablesCommand = {
+                        {"handled", true}, {"success", false},
+                        {"reason", "item_not_found"},
+                        {"message", QStringLiteral(
+                            "Item \"%1\" tidak ditemukan. Ketik !item untuk melihat daftar item.")
+                                .arg(itemQuery)}
+                    };
+                } else if (!selectedItem.value("enabled").toBool()) {
+                    throwablesCommand = {
+                        {"handled", true}, {"success", false},
+                        {"reason", "item_disabled"},
+                        {"message", QStringLiteral("Item %1 %2 sedang dinonaktifkan.")
+                            .arg(selectedItem.value("icon").toString(),
+                                 selectedItem.value("name").toString())}
+                    };
+                } else {
+                    const QVariantMap resolution = throwablesEngine_->resolveActivePlayer(
+                        rawTarget, platform, username);
+                    const QString resolutionStatus = resolution.value("status").toString();
+                    if (resolutionStatus == "invalid_target") {
+                        throwablesCommand = {
+                            {"handled", true}, {"success", false},
+                            {"reason", "invalid_target"},
+                            {"message", "Target tidak valid. Sebutkan @username target."}
+                        };
+                    } else if (resolutionStatus == "not_found") {
+                        throwablesCommand = {
+                            {"handled", true}, {"success", false},
+                            {"reason", "target_not_found"},
+                            {"message", QStringLiteral(
+                                "Target \"%1\" belum terdeteksi di roster simulasi native.")
+                                    .arg(resolution.value("query").toString())}
+                        };
+                    } else if (resolutionStatus == "ambiguous") {
+                        QStringList hints;
+                        for (const QVariant &entry : resolution.value("candidates").toList()) {
+                            const QString candidatePlatform =
+                                entry.toMap().value("platform").toString();
+                            const QString prefix = candidatePlatform == "tiktok" ? "tt"
+                                : candidatePlatform == "youtube" ? "yt" : candidatePlatform;
+                            hints.push_back(QStringLiteral("%1:@%2")
+                                .arg(prefix, entry.toMap().value("username").toString()));
+                        }
+                        throwablesCommand = {
+                            {"handled", true}, {"success", false},
+                            {"reason", "ambiguous_target"},
+                            {"candidates", resolution.value("candidates")},
+                            {"message", QStringLiteral(
+                                "Target ditemukan di beberapa platform. Spesifikkan: %1")
+                                    .arg(hints.join(QStringLiteral(" atau ")))}
+                        };
+                    } else if (resolutionStatus == "self_throw") {
+                        throwablesCommand = {
+                            {"handled", true}, {"success", false},
+                            {"reason", "self_throw"},
+                            {"message", QStringLiteral(
+                                "@%1 tidak bisa melempar item ke diri sendiri.")
+                                    .arg(username)}
+                        };
+                    } else if (resolutionStatus == "found") {
+                        const QVariantMap target = resolution.value("player").toMap();
+                        throwablesCommand = {
+                            {"handled", true}, {"success", false},
+                            {"reason", "points_service_unavailable"},
+                            {"target", target}, {"item", selectedItem},
+                            {"message", "Target terdeteksi, tetapi lemparan belum aktif karena layanan points belum dipindahkan."}
+                        };
+                    } else {
+                        throwablesCommand = {
+                            {"handled", true}, {"success", false},
+                            {"reason", "target_resolution_failed"},
+                            {"message", "Target tidak dapat diverifikasi."}
+                        };
+                    }
+                }
+            }
+        } else if (verb == "!saldo") {
             throwablesCommand = {
                 {"handled", true}, {"success", false},
                 {"reason", "points_service_unavailable"},
-                {"message", messageText}
+                {"message", "Saldo belum tersedia karena layanan points belum dipindahkan."}
             };
         }
     }
