@@ -1,4 +1,5 @@
 #include "local_compatibility_server.h"
+#include "hosted_cloud_client.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -8,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QUrl>
@@ -288,6 +290,12 @@ void LocalCompatibilityServer::setThrowablesEngine(
             publishOverlayState();
         });
     }
+}
+
+void LocalCompatibilityServer::setHostedCloudClient(
+    HostedCloudClient *hostedCloudClient)
+{
+    hostedCloudClient_ = hostedCloudClient;
 }
 
 void LocalCompatibilityServer::acceptConnections()
@@ -1571,6 +1579,7 @@ void LocalCompatibilityServer::serveChatSimulation(
     }
     const QStringList allowedKeys = {
         "platform", "type", "authorName", "message",
+        "platformUserId",
         "isOwner", "isMod", "isMember", "amount", "purchaseAmount",
         "coinValue", "giftType", "giftName", "giftIcon", "giftPictureUrl",
         "color", "memberTier", "repeatCount", "level", "milestoneMonths",
@@ -1625,12 +1634,25 @@ void LocalCompatibilityServer::serveChatSimulation(
         reject(socket, 400, "invalid_chat_payload");
         return;
     }
+    QString platformUserId;
+    if (!input.value("platformUserId").isUndefined()) {
+        if (!input.value("platformUserId").isString()) {
+            reject(socket, 400, "invalid_platform_user_id");
+            return;
+        }
+        platformUserId = input.value("platformUserId").toString().trimmed();
+        if (platformUserId.isEmpty() || platformUserId.size() > 128) {
+            reject(socket, 400, "invalid_platform_user_id");
+            return;
+        }
+    }
     const auto containsControl = [](const QString &value) {
         return std::any_of(value.cbegin(), value.cend(), [](QChar character) {
             return character.isNull() || character.category() == QChar::Other_Control;
         });
     };
-    if (containsControl(authorName) || containsControl(message)) {
+    if (containsControl(authorName) || containsControl(message) ||
+        containsControl(platformUserId)) {
         reject(socket, 400, "invalid_chat_payload");
         return;
     }
@@ -1905,6 +1927,9 @@ void LocalCompatibilityServer::serveChatSimulation(
         ? QStringLiteral("jule_studio_bot")
         : QString(authorName).toLower().replace(QRegularExpression("\\s+"), "_")
             .remove(QRegularExpression("^@+"));
+    const QString effectivePlatformUserId = platformUserId.isEmpty()
+        ? username
+        : platformUserId;
     const QStringList palette = {
         "#ef4444", "#f97316", "#f59e0b", "#10b981",
         "#06b6d4", "#3b82f6", "#6366f1", "#8b5cf6",
@@ -1953,6 +1978,7 @@ void LocalCompatibilityServer::serveChatSimulation(
         {"author", QVariantMap{
             {"name", authorName},
             {"username", username},
+            {"platformUserId", effectivePlatformUserId},
             {"channelId", channelId},
             {"uniqueId", username},
             {"avatar", QVariant()},
@@ -1996,7 +2022,7 @@ void LocalCompatibilityServer::serveChatSimulation(
     chatMessages_.push_back(item);
     if (throwablesEngine_) {
         throwablesEngine_->observePlayer(
-            platform, username, username, authorName, eventType);
+            platform, effectivePlatformUserId, username, authorName, eventType);
     }
     if (eventType == "chat" && siapaEngine_ && siapaEngine_->isActive()) {
         gameProcessed = true;
@@ -2062,6 +2088,8 @@ void LocalCompatibilityServer::serveChatSimulation(
     }
 
     QVariantMap throwablesCommand;
+    QVariantMap hostedBalanceIdentity;
+    bool hostedBalanceRequested = false;
     if (!botRoute && eventType == "chat" && throwablesEngine_) {
         const QStringList commandParts = message.split(
             QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
@@ -2198,7 +2226,7 @@ void LocalCompatibilityServer::serveChatSimulation(
                     };
                 } else {
                     const QVariantMap resolution = throwablesEngine_->resolveActivePlayer(
-                        rawTarget, platform, username);
+                        rawTarget, platform, effectivePlatformUserId);
                     const QString resolutionStatus = resolution.value("status").toString();
                     if (resolutionStatus == "invalid_target") {
                         throwablesCommand = {
@@ -2258,11 +2286,40 @@ void LocalCompatibilityServer::serveChatSimulation(
                 }
             }
         } else if (verb == "!saldo") {
-            throwablesCommand = {
-                {"handled", true}, {"success", false},
-                {"reason", "points_service_unavailable"},
-                {"message", "Saldo belum tersedia karena layanan points belum dipindahkan."}
-            };
+            const QString pointsPlatform = platform;
+            const QString pointsUserId = platformUserId.isEmpty() &&
+                    pointsPlatform == QStringLiteral("simulasi")
+                ? username
+                : platformUserId;
+            if (!hostedCloudClient_) {
+                throwablesCommand = {
+                    {"handled", true}, {"success", false},
+                    {"reason", "points_service_unavailable"},
+                    {"message", "Layanan saldo JULE Cloud belum tersedia."}
+                };
+            } else if (pointsPlatform != QStringLiteral("youtube") &&
+                       pointsPlatform != QStringLiteral("tiktok") &&
+                       pointsPlatform != QStringLiteral("simulasi")) {
+                throwablesCommand = {
+                    {"handled", true}, {"success", false},
+                    {"reason", "unsupported_points_platform"},
+                    {"message", "Saldo cloud hanya tersedia untuk TikTok, YouTube, dan simulasi."}
+                };
+            } else if (pointsUserId.isEmpty()) {
+                throwablesCommand = {
+                    {"handled", true}, {"success", false},
+                    {"reason", "platform_user_id_required"},
+                    {"message", "Saldo cloud memerlukan platformUserId stabil pada event chat."}
+                };
+            } else {
+                hostedBalanceRequested = true;
+                hostedBalanceIdentity = {
+                    {"platform", pointsPlatform},
+                    {"platformUserId", pointsUserId},
+                    {"username", username},
+                    {"displayName", authorName}
+                };
+            }
         }
     }
 
@@ -2295,6 +2352,41 @@ void LocalCompatibilityServer::serveChatSimulation(
     }
     if (botRoute) {
         response.insert("botProcessed", gameProcessed);
+    }
+    if (hostedBalanceRequested) {
+        QPointer<QTcpSocket> guardedSocket(socket);
+        QPointer<LocalCompatibilityServer> guardedServer(this);
+        hostedCloudClient_->getPoints(
+            hostedBalanceIdentity,
+            [guardedServer, guardedSocket, response, username, platform](
+                bool requestSucceeded,
+                QVariantMap result,
+                QString errorMessage) mutable {
+                if (!guardedServer || !guardedSocket) {
+                    return;
+                }
+
+                QVariantMap command = {
+                    {"handled", true},
+                    {"success", requestSucceeded}
+                };
+                if (!requestSucceeded) {
+                    command.insert("reason", "points_request_failed");
+                    command.insert("message", errorMessage);
+                } else {
+                    const qlonglong points =
+                        result.value("points").toLongLong();
+                    command.insert("balance", points);
+                    command.insert("level", result.value("level"));
+                    command.insert("message", QStringLiteral(
+                        "Saldo poin @%1 (%2): %3 poin.")
+                            .arg(username, platform.toUpper())
+                            .arg(points));
+                }
+                response.insert("throwablesCommand", command);
+                guardedServer->respondJson(guardedSocket.data(), 200, response);
+            });
+        return;
     }
     respondJson(socket, 200, response);
 }

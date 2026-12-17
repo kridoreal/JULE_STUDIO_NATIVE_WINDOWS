@@ -24,6 +24,9 @@ class HostedCloudClient final : public QObject
     Q_OBJECT
 
 public:
+    using PointOperationCallback =
+        std::function<void(bool requestSucceeded, QVariantMap result, QString errorMessage)>;
+
     HostedCloudClient(
         const HostedApiConfiguration &configuration,
         CredentialStore &credentialStore,
@@ -39,6 +42,8 @@ public:
     void logout();
     void changePassword(const QString &currentPassword, const QString &newPassword);
     void loadLeaderboard(int limit = 10);
+    void getPoints(const QVariantMap &identity, PointOperationCallback callback);
+    void applyPoints(const QVariantMap &transaction, PointOperationCallback callback);
 
 signals:
     void statusChanged(const QString &message);

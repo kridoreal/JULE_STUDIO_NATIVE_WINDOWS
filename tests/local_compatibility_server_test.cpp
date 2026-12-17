@@ -1,5 +1,7 @@
 #include "games/labirin/labirin_game_engine.h"
 #include "games/siapa/siapa_history_store.h"
+#include "hosted_api_configuration.h"
+#include "hosted_cloud_client.h"
 #include "server/local_compatibility_server.h"
 
 #include <QDir>
@@ -9,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
+#include <QProcessEnvironment>
 #include <QTemporaryDir>
 #include <QTcpSocket>
 #include <QUuid>
@@ -98,6 +101,7 @@ private slots:
     void servesHealthAndOverlayAssets();
     void exposesLabirinStateAndActions();
     void servesMediaShareQueueActions();
+    void requiresCloudSessionForChatBalance();
     void servesThrowablesCatalogAndSettings();
     void rejectsCrossOriginActions();
     void rejectsTraversalPaths();
@@ -287,6 +291,49 @@ void LocalCompatibilityServerTest::servesMediaShareQueueActions()
     QVERIFY(invalid.startsWith("HTTP/1.1 400 Bad Request"));
 }
 
+void LocalCompatibilityServerTest::requiresCloudSessionForChatBalance()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QProcessEnvironment environment;
+    environment.insert(QStringLiteral("JULE_SUPABASE_ENVIRONMENT"), QStringLiteral("staging"));
+    environment.insert(
+        QStringLiteral("SUPABASE_URL_STAGING"),
+        QStringLiteral("https://lflryivejdxiidyovsnk.supabase.co"));
+    environment.insert(
+        QStringLiteral("SUPABASE_PUBLISHABLE_KEY_STAGING"),
+        QStringLiteral("sb_publishable_test_value"));
+    const jule::HostedApiConfiguration configuration =
+        jule::HostedApiConfiguration::fromEnvironment(environment);
+    QVERIFY(configuration.state() == jule::HostedApiConfiguration::State::Ready);
+
+    jule::CredentialStore credentials;
+    jule::HostedCloudClient cloudClient(configuration, credentials);
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::games::ThrowablesEngine throwablesEngine(
+        directory.filePath("throwables.json"));
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    server.setHostedCloudClient(&cloudClient);
+    server.setThrowablesEngine(&throwablesEngine);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray response = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"youtube","authorName":"viewer","platformUserId":"youtube-viewer-id","message":"!saldo"})"));
+    QVERIFY(response.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject payload = QJsonDocument::fromJson(responseBody(response)).object();
+    const QJsonObject command =
+        payload.value("throwablesCommand").toObject();
+    QCOMPARE(command.value("handled").toBool(), true);
+    QCOMPARE(command.value("success").toBool(), false);
+    QCOMPARE(command.value("reason").toString(), QString("points_request_failed"));
+    QVERIFY(command.value("message").toString().contains(QString("Sesi JULE Cloud")));
+    QCOMPARE(payload.value("item").toObject().value("author").toObject()
+                 .value("platformUserId").toString(),
+             QString("youtube-viewer-id"));
+}
+
 void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
 {
     QTemporaryDir directory;
@@ -399,6 +446,21 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
     QCOMPARE(itemInfoResult.value("success").toBool(), true);
     QCOMPARE(itemInfoResult.value("item").toObject().value("id").toString(),
              QString("sandal"));
+    const QByteArray saldoUnavailable = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"youtube","authorName":"viewer","message":"!saldo"})"));
+    QVERIFY(saldoUnavailable.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject saldoUnavailableResult = QJsonDocument::fromJson(
+        responseBody(saldoUnavailable)).object().value("throwablesCommand").toObject();
+    QCOMPARE(saldoUnavailableResult.value("success").toBool(), false);
+    QCOMPARE(saldoUnavailableResult.value("reason").toString(),
+             QString("points_service_unavailable"));
+    const QByteArray invalidPlatformUserId = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/chat/simulate",
+            R"({"platform":"youtube","authorName":"viewer","platformUserId":12,"message":"!saldo"})"));
+    QVERIFY(invalidPlatformUserId.startsWith("HTTP/1.1 400 Bad Request"));
     const QByteArray unavailableThrow = sendRequest(
         server.port(),
         requestFor(server.port(), "POST", "/api/chat/simulate",

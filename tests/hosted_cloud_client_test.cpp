@@ -32,6 +32,7 @@ class HostedCloudClientTest final : public QObject
 private slots:
     void refusesLoginWithoutStagingConfiguration();
     void rejectsMalformedLoginBeforeNetworkOrCredentialAccess();
+    void validatesPointOperationsBeforeRequiringSession();
 };
 
 void HostedCloudClientTest::refusesLoginWithoutStagingConfiguration()
@@ -65,6 +66,58 @@ void HostedCloudClientTest::rejectsMalformedLoginBeforeNetworkOrCredentialAccess
     QVERIFY(statusSpy.takeFirst().at(0).toString().contains(QStringLiteral("format login")));
     QCOMPARE(busySpy.count(), 0);
     QVERIFY(!client.isAuthenticated());
+}
+
+void HostedCloudClientTest::validatesPointOperationsBeforeRequiringSession()
+{
+    const HostedApiConfiguration configuration = stagingConfiguration();
+    CredentialStore credentials;
+    HostedCloudClient client(configuration, credentials);
+    QList<QString> errors;
+    const HostedCloudClient::PointOperationCallback collectResult =
+        [&errors](bool requestSucceeded, QVariantMap, QString errorMessage) {
+            QVERIFY(!requestSucceeded);
+            errors.push_back(errorMessage);
+        };
+
+    client.getPoints({
+        {QStringLiteral("platform"), QStringLiteral("twitch")},
+        {QStringLiteral("platformUserId"), QStringLiteral("viewer-1")},
+        {QStringLiteral("username"), QStringLiteral("viewer")}
+    }, collectResult);
+    QCOMPARE(errors.size(), 1);
+    QVERIFY(errors.last().contains(QStringLiteral("identitas akun")));
+
+    client.applyPoints({
+        {QStringLiteral("platform"), QStringLiteral("youtube")},
+        {QStringLiteral("platformUserId"), QStringLiteral("viewer-1")},
+        {QStringLiteral("username"), QStringLiteral("viewer")},
+        {QStringLiteral("amount"), -10},
+        {QStringLiteral("source"), QStringLiteral("throwables")}
+    }, collectResult);
+    QCOMPARE(errors.size(), 2);
+    QVERIFY(errors.last().contains(QStringLiteral("Transaksi poin tidak valid")));
+
+    client.getPoints({
+        {QStringLiteral("platform"), QStringLiteral("youtube")},
+        {QStringLiteral("platformUserId"), QStringLiteral("viewer-1")},
+        {QStringLiteral("username"), QStringLiteral("viewer")}
+    }, collectResult);
+    QCOMPARE(errors.size(), 3);
+    QVERIFY(errors.last().contains(QStringLiteral("Sesi JULE Cloud")));
+
+    client.applyPoints({
+        {QStringLiteral("platform"), QStringLiteral("youtube")},
+        {QStringLiteral("platformUserId"), QStringLiteral("viewer-1")},
+        {QStringLiteral("username"), QStringLiteral("viewer")},
+        {QStringLiteral("amount"), -10},
+        {QStringLiteral("source"), QStringLiteral("throwables")},
+        {QStringLiteral("idempotencyKey"), QStringLiteral("native:test-1")},
+        {QStringLiteral("eventId"), QStringLiteral("test-1")}
+    }, collectResult);
+    QCOMPARE(errors.size(), 4);
+    QVERIFY(errors.last().contains(QStringLiteral("Sesi JULE Cloud")));
+    QVERIFY(!client.isBusy());
 }
 
 QTEST_GUILESS_MAIN(HostedCloudClientTest)

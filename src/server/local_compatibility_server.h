@@ -24,6 +24,8 @@ class QUrl;
 
 namespace jule {
 
+class HostedCloudClient;
+
 class LocalCompatibilityServer final : public QObject
 {
 public:
@@ -48,6 +50,7 @@ public:
     void setVotingEngine(games::VotingEngine *votingEngine);
     void setMediaShareEngine(games::MediaShareEngine *mediaShareEngine);
     void setThrowablesEngine(games::ThrowablesEngine *throwablesEngine);
+    void setHostedCloudClient(HostedCloudClient *hostedCloudClient);
 
 private:
     struct HttpRequest
@@ -115,6 +118,7 @@ private:
     games::VotingEngine *votingEngine_ = nullptr;
     games::MediaShareEngine *mediaShareEngine_ = nullptr;
     games::ThrowablesEngine *throwablesEngine_ = nullptr;
+    HostedCloudClient *hostedCloudClient_ = nullptr;
     QMetaObject::Connection throwablesSettingsConnection_;
     labirin::LabirinHistoryStore *historyStore_ = nullptr;
     SettingsStore *settingsStore_ = nullptr;

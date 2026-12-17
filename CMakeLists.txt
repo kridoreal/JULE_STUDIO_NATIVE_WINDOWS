@@ -176,6 +176,10 @@ if(BUILD_TESTING)
     qt_add_executable(LocalCompatibilityServerTests
         src/credential_store.cpp
         src/credential_store.h
+        src/hosted_cloud_client.cpp
+        src/hosted_cloud_client.h
+        src/hosted_api_configuration.cpp
+        src/hosted_api_configuration.h
         src/games/quiz/quiz_engine.cpp
         src/games/quiz/quiz_engine.h
         src/games/siapa/siapa_engine.cpp

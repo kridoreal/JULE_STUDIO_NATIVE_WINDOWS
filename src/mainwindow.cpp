@@ -98,6 +98,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     networkAccessManager_ = new QNetworkAccessManager(this);
     hostedCloudClient_ = new HostedCloudClient(
         hostedApiConfiguration_, credentialStore_, this);
+    localServer_.setHostedCloudClient(hostedCloudClient_);
     setupTrayIcon();
 
     auto *root = new QWidget(this);

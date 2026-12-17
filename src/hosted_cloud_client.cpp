@@ -13,6 +13,8 @@
 #include <QUrl>
 #include <QUrlQuery>
 
+#include <cmath>
+#include <limits>
 #include <utility>
 
 namespace jule {
@@ -37,6 +39,66 @@ QVariantMap userToVariantMap(const QJsonObject &user)
         {QStringLiteral("requiresPasswordReset"),
          user.value(QStringLiteral("requiresPasswordReset")).toBool()}
     };
+}
+
+bool platformIdentityBody(
+    const QVariantMap &identity,
+    QJsonObject &body,
+    QString &errorMessage)
+{
+    const QString platform = identity.value(QStringLiteral("platform")).toString()
+                                 .trimmed().toLower();
+    const QString platformUserId =
+        identity.value(QStringLiteral("platformUserId")).toString().trimmed();
+    const QString username =
+        identity.value(QStringLiteral("username")).toString().trimmed();
+    const QString displayName =
+        identity.value(QStringLiteral("displayName"), username).toString().trimmed();
+    static const QRegularExpression controls(QStringLiteral("[\\x00-\\x1F\\x7F]"));
+    if ((platform != QStringLiteral("tiktok") &&
+         platform != QStringLiteral("youtube") &&
+         platform != QStringLiteral("simulasi")) ||
+        platformUserId.isEmpty() || platformUserId.size() > 256 ||
+        username.isEmpty() || username.size() > 128 ||
+        displayName.size() > 128 ||
+        controls.match(platformUserId).hasMatch() ||
+        controls.match(username).hasMatch() ||
+        controls.match(displayName).hasMatch()) {
+        errorMessage = QStringLiteral("Identitas akun platform tidak valid untuk JULE Cloud.");
+        return false;
+    }
+
+    body = {
+        {QStringLiteral("platform"), platform},
+        {QStringLiteral("platformUserId"), platformUserId},
+        {QStringLiteral("username"), username},
+        {QStringLiteral("displayName"), displayName}
+    };
+    return true;
+}
+
+bool readSafeInteger(const QJsonValue &value, qint64 &result)
+{
+    constexpr double maximumSafeInteger = 9007199254740991.0;
+    if (value.isString()) {
+        bool ok = false;
+        const qint64 parsed = value.toString().toLongLong(&ok);
+        if (!ok || std::abs(static_cast<double>(parsed)) > maximumSafeInteger) {
+            return false;
+        }
+        result = parsed;
+        return true;
+    }
+    if (!value.isDouble()) {
+        return false;
+    }
+    const double parsed = value.toDouble();
+    if (!std::isfinite(parsed) || std::floor(parsed) != parsed ||
+        std::abs(parsed) > maximumSafeInteger) {
+        return false;
+    }
+    result = static_cast<qint64>(parsed);
+    return true;
 }
 
 } // namespace
@@ -372,6 +434,152 @@ void HostedCloudClient::loadLeaderboard(int limit)
             emit leaderboardLoaded(response.data.toArray().toVariantList());
             setStatus(QStringLiteral("Leaderboard JULE Cloud diperbarui."));
             setBusy(false);
+        });
+}
+
+void HostedCloudClient::getPoints(
+    const QVariantMap &identity,
+    PointOperationCallback callback)
+{
+    QJsonObject body;
+    QString validationError;
+    if (!platformIdentityBody(identity, body, validationError)) {
+        callback(false, {}, validationError);
+        return;
+    }
+
+    requestAuthenticated(
+        QStringLiteral("POST"),
+        QStringLiteral("/v1/platform-accounts/ensure"),
+        body,
+        {},
+        [this, callback = std::move(callback)](const Response &response) mutable {
+            if (!response.success) {
+                callback(false, {}, errorMessage(response));
+                return;
+            }
+            if (!response.data.isArray() || response.data.toArray().isEmpty() ||
+                !response.data.toArray().first().isObject()) {
+                callback(false, {}, QStringLiteral(
+                    "Respons saldo JULE Cloud tidak valid."));
+                return;
+            }
+
+            const QJsonObject row = response.data.toArray().first().toObject();
+            qint64 points = 0;
+            qint64 level = 0;
+            if (!readSafeInteger(row.value(QStringLiteral("balance")), points) ||
+                !readSafeInteger(row.value(QStringLiteral("level")), level) ||
+                points < 0 || level < 1 ||
+                level > std::numeric_limits<int>::max()) {
+                callback(false, {}, QStringLiteral(
+                    "Respons saldo JULE Cloud memuat nilai yang tidak valid."));
+                return;
+            }
+            callback(true, {
+                {QStringLiteral("profileId"), row.value(QStringLiteral("profile_id")).toString()},
+                {QStringLiteral("platform"), row.value(QStringLiteral("platform")).toString()},
+                {QStringLiteral("platformUserId"),
+                 row.value(QStringLiteral("platform_user_id")).toString()},
+                {QStringLiteral("username"), row.value(QStringLiteral("username")).toString()},
+                {QStringLiteral("displayName"),
+                 row.value(QStringLiteral("display_name")).toString()},
+                {QStringLiteral("points"), points},
+                {QStringLiteral("level"), static_cast<int>(level)}
+            }, {});
+        });
+}
+
+void HostedCloudClient::applyPoints(
+    const QVariantMap &transaction,
+    PointOperationCallback callback)
+{
+    QJsonObject body;
+    QString validationError;
+    if (!platformIdentityBody(transaction, body, validationError)) {
+        callback(false, {}, validationError);
+        return;
+    }
+
+    const QVariant amountValue = transaction.value(QStringLiteral("amount"));
+    bool amountOk = false;
+    bool amountNumberOk = false;
+    const qlonglong amount = amountValue.toLongLong(&amountOk);
+    const double amountNumber = amountValue.toDouble(&amountNumberOk);
+    const QString source = transaction.value(QStringLiteral("source")).toString().trimmed();
+    const QString description =
+        transaction.value(QStringLiteral("description")).toString().trimmed();
+    const QString idempotencyKey =
+        transaction.value(QStringLiteral("idempotencyKey")).toString().trimmed();
+    const QString eventId = transaction.value(QStringLiteral("eventId")).toString().trimmed();
+    if (!amountOk || !amountNumberOk ||
+        amountValue.metaType().id() == QMetaType::Bool ||
+        !std::isfinite(amountNumber) ||
+        amountNumber != static_cast<double>(amount) ||
+        amount == 0 || std::abs(static_cast<double>(amount)) > 1000000000.0 ||
+        source.isEmpty() || source.size() > 64 ||
+        description.size() > 512 ||
+        idempotencyKey.isEmpty() || idempotencyKey.size() > 200 ||
+        eventId.size() > 200) {
+        callback(false, {}, QStringLiteral("Transaksi poin tidak valid."));
+        return;
+    }
+
+    body.insert(QStringLiteral("amount"), static_cast<double>(amount));
+    body.insert(QStringLiteral("source"), source);
+    body.insert(QStringLiteral("description"), description);
+    body.insert(QStringLiteral("idempotencyKey"), idempotencyKey);
+    body.insert(QStringLiteral("eventId"), eventId.isEmpty()
+        ? QJsonValue(QJsonValue::Null)
+        : QJsonValue(eventId));
+    const QVariantMap metadata =
+        transaction.value(QStringLiteral("metadata")).toMap();
+    body.insert(QStringLiteral("metadata"), QJsonObject::fromVariantMap(metadata));
+
+    requestAuthenticated(
+        QStringLiteral("POST"),
+        QStringLiteral("/v1/points/apply"),
+        body,
+        {},
+        [this, callback = std::move(callback)](const Response &response) mutable {
+            if (!response.success) {
+                callback(false, {}, errorMessage(response));
+                return;
+            }
+            if (!response.data.isArray() || response.data.toArray().isEmpty() ||
+                !response.data.toArray().first().isObject()) {
+                callback(false, {}, QStringLiteral(
+                    "Respons transaksi poin JULE Cloud tidak valid."));
+                return;
+            }
+            const QJsonObject row = response.data.toArray().first().toObject();
+            if (!row.value(QStringLiteral("success")).isBool()) {
+                callback(false, {}, QStringLiteral(
+                    "Respons transaksi poin JULE Cloud tidak valid."));
+                return;
+            }
+
+            QVariantMap result = {
+                {QStringLiteral("success"), row.value(QStringLiteral("success")).toBool()},
+                {QStringLiteral("duplicate"), row.value(QStringLiteral("duplicate")).toBool()},
+                {QStringLiteral("reason"), row.value(QStringLiteral("reason")).toString()},
+                {QStringLiteral("transactionId"),
+                 row.value(QStringLiteral("transaction_id")).toString()},
+                {QStringLiteral("profileId"), row.value(QStringLiteral("profile_id")).toString()}
+            };
+            const QJsonValue balance = row.value(QStringLiteral("balance"));
+            if (balance.isNull() || balance.isUndefined()) {
+                result.insert(QStringLiteral("points"), QVariant());
+            } else {
+                qint64 points = 0;
+                if (!readSafeInteger(balance, points) || points < 0) {
+                    callback(false, {}, QStringLiteral(
+                        "Respons transaksi poin JULE Cloud memuat saldo yang tidak valid."));
+                    return;
+                }
+                result.insert(QStringLiteral("points"), points);
+            }
+            callback(true, result, {});
         });
 }
 
