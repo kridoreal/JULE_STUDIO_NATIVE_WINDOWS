@@ -321,7 +321,7 @@ QWidget *MainWindow::createVotingPage()
     layout->addWidget(heading);
 
     auto *description = new QLabel(
-        tr("Voting menerima pilihan dari pesan chat yang masuk. Connector live dan pemberian points belum tersedia."),
+        tr("Voting menerima pilihan dari chat simulasi sampai connector live dipindahkan. Pemberian points belum tersedia."),
         page);
     description->setWordWrap(true);
     layout->addWidget(description);
