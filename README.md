@@ -32,7 +32,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Jika Qt berada di lokasi lain, sesuaikan `CMAKE_PREFIX_PATH`. Buka Developer PowerShell for VS 2022 agar toolchain MSVC tersedia.
 
-Workflow `.github/workflows/native-windows.yml` menyiapkan Qt 6.8.3 di GitHub Actions, menjalankan build dan test, lalu mengunggah folder aplikasi hasil staging sebagai artifact. Build lokal belum dijalankan karena CMake, Qt, dan MSVC tidak tersedia di lingkungan kerja ini.
+Workflow `.github/workflows/native-windows.yml` menyiapkan Qt 6.8.3 di GitHub Actions, menjalankan build dan tujuh target CTest, lalu mengunggah folder aplikasi hasil staging sebagai artifact. Build dan test tersebut berhasil pada commit `353a321` (run `50021312095`); build pada tag `v0.0.1` juga berhasil (run `50021905244`). Build lokal belum dijalankan karena CMake, Qt, dan MSVC tidak tersedia di lingkungan kerja ini. Keberhasilan CI ini hanya memvalidasi fondasi native yang ada, bukan parity fitur penuh dengan sumber 3.2.2.
 
 ## Data lokal
 

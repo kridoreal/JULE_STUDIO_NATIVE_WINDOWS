@@ -4,7 +4,7 @@
 
 Memigrasikan aplikasi pada `E:\jule\jule-v3.2.1` menjadi aplikasi desktop Windows berbasis C++20 dan Qt 6 di `E:\jule\jule-native-windows`, dengan fungsi utama, data pengguna, keamanan, dan alur kerja OBS tetap terjaga.
 
-Dokumen ini menjadi rencana kerja untuk implementasi bertahap. Baseline yang dikonfirmasi adalah 3.2.2; sumber diperiksa secara read-only dan kode native ditulis di direktori tujuan. Build/test dijadwalkan lewat GitHub Actions setelah repository dipush.
+Dokumen ini menjadi rencana kerja untuk implementasi bertahap. Baseline yang dikonfirmasi adalah 3.2.2; sumber hanya dibaca dan kode native ditulis di direktori tujuan. Sumber berada di folder `jule-v3.2.1`, tetapi `package.json` menyatakan versi 3.2.2. Working tree sumber juga memiliki perubahan lokal setelah commit `c284e82`; migrasi harus menggunakan kode kerja tersebut tanpa menghapus atau mengubahnya.
 
 ### Status implementasi native saat ini
 
@@ -13,7 +13,26 @@ Dokumen ini menjadi rencana kerja untuk implementasi bertahap. Baseline yang dik
 - Hasil game Labirin disimpan atomik ke file lokal berversi; leaderboard/statistik runtime memanfaatkan riwayat tersebut. Ini bukan pengganti repository cloud atau integrasi reward points.
 - Compatibility server awal memakai `QTcpServer` untuk aset overlay, health degraded, subset API konfigurasi, API Labirin/leaderboard/statistik lokal, simulasi chat/gift/member/follow dan recent messages, serta SSE state/chat. `/api/bot/simulate-chat` hanya menerbitkan overlay event; command router belum dipindahkan. API key Gemini/Deepgram/TikTok menggunakan Windows Credential Manager dan tidak disimpan di JSON; konektor platform dan event live asli belum ada. Ini belum mencakup WebSocket atau seluruh kontrak Express lama.
 - Server diikat hanya ke loopback dengan port dinamis; URL Browser Source aktif ditampilkan di status bar.
-- Build dan test belum dijalankan; validasi dijadwalkan melalui workflow GitHub Actions.
+- Semua 78 aset OBS Browser Source dari sumber tersedia di `resources/overlay/`; server native baru mendukung sebagian kontrak runtime yang dipakai aset tersebut.
+- Build Release Windows, tujuh target CTest, staging, dan unggah artifact berhasil pada GitHub Actions run `50021312095`; build tag `v0.0.1` berhasil pada run `50021905244`. Tag `v0.0.1` menunjuk ke commit teruji `353a321`.
+- **Migrasi seluruh fitur belum selesai.** Lulus build/tes fondasi tidak berarti parity dengan sumber 3.2.2.
+
+### Matriks parity fitur sumber 3.2.2
+
+| Area sumber | Cakupan yang harus dipertahankan | Status native saat ini |
+|---|---|---|
+| Startup, health, pengaturan, keamanan perangkat | Lifecycle, single-instance, tray, konfigurasi, integrasi, secure storage, diagnostics | Parsial: shell/tray, sejumlah pengaturan dan Credential Manager tersedia; belum ada lifecycle bot atau seluruh konfigurasi/diagnostics. |
+| Dashboard dan navigasi | Pusat Siaran, Hadiah, Aktivitas/Notifikasi, Chat Live, Game Interaktif, Peringkat/Poin, Interaction War, Throwables, Audio/Transkripsi, Media Share, OBS, Pengaturan, Log | Belum dipindahkan sebagai pengalaman native; halaman Live, Media Share, dan beberapa halaman lain masih penjelasan/placeholder. |
+| Live platform dan bot | Connector TikTok/YouTube, chat/viewer, normalisasi event, reconnect, queue, bot lifecycle, AI response dan command routing | Belum ada koneksi live asli, bot runtime, AI/chat processor, atau router command. Simulasi event lokal bukan pengganti. |
+| Cloud, account, dan points | Cloud sign-in/session, tenant authorization, balance, transaksi, leaderboard, retry/idempotency | Belum ada client hosted API, autentikasi cloud, points, atau sinkronisasi. Jangan menghubungkan native langsung ke Supabase dengan privileged credential. |
+| Games dan interaksi | Labirin, Quiz, Siapa, Warzone, TTS, Interaction War, Voting, Story, reward/command integration | Parsial: Labirin lokal dan riwayat/leaderboard file tersedia; game lain, integrasi chat/reward, dan persistence parity belum dipindahkan. |
+| Audio, AI, dan speech | Gemini/TTS, Singer queue, provider audio, Deepgram transcription/voice assistant, caption dan device handling | Belum dipindahkan; preferensi terbatas bukan runtime audio. |
+| Media Share dan Throwables | Provider media, validasi/security, queue/history/playback, throwable state/effects | Aset overlay ada, tetapi backend/runtime, provider dan penyimpanan native belum dipindahkan. |
+| OBS, overlay, dan realtime | 78 aset, konfigurasi/profil, event payload, HTTP, SSE, WebSocket, static asset routing | Parsial: aset tersedia dan server loopback mendukung subset HTTP/SSE; WebSocket serta banyak endpoint, profile dan event belum kompatibel. |
+| Data lokal dan migrasi | Preferensi/state fitur, cache/queue yang diperlukan, format berversi, backup/restore, migrasi aman | Parsial: settings dan riwayat Labirin atomik; importer, backup/rollback, dan state fitur lain belum tersedia. |
+| Lisensi dan release | License status/verifikasi, diagnostics, installer/portable, update dan clean-profile acceptance | License runtime serta installer/update/signing belum dipindahkan; artifact CI saat ini adalah staging aplikasi native, bukan paket rilis feature-complete. |
+
+Matriks ini adalah definisi kerja parity, bukan pengecualian permanen. Area hanya boleh ditandai selesai setelah perilaku native dan kontrak UI/API/event terkait lulus tes/acceptance yang sesuai. Aset statis yang sudah disalin tidak dihitung sebagai migrasi runtime.
 
 ### Kondisi awal yang teramati
 
@@ -200,10 +219,10 @@ Untuk setiap slice: definisikan model domain → adapter/persistence → use-cas
 
 ## 9. Langkah berikutnya yang direkomendasikan
 
-1. Buat repository Git baru di direktori native dan tetapkan kebijakan branch/CI Windows.
-2. Susun feature inventory dari API routes, command registry, panel UI, dan overlay URL; minta pemilik produk menyetujui fitur wajib untuk rilis pertama.
-3. Jalankan Fase 0–1 terlebih dahulu, terutama PoC live connectors, secure storage lintas restart, dan OBS local service.
-4. Setelah gate teknis lulus, buat backlog per vertical slice dengan estimate baru dan tentukan kriteria “parity” sebelum mulai port.
+1. Pertahankan perubahan lokal sumber 3.2.2; jangan menyalin `.env`, konfigurasi Staging, secret/binary runtime, `node_modules`, output build, atau state pengguna.
+2. Selesaikan proof-of-concept connector TikTok/YouTube dan kelayakan audio sebagai gate arsitektur sebelum mengklaim live/chat atau speech parity.
+3. Implementasikan kontrak runtime dan storage native bersama test fixture sumber, lalu migrasikan setiap area matriks sebagai vertical slice domain → service → persistence/adapter → UI → acceptance.
+4. Perluas GitHub Actions dari tujuh tes fondasi menjadi test parity untuk setiap irisan; jangan menaikkan status feature-complete atau mengganti versi sumber sampai release gates terpenuhi.
 
 ## Lampiran: area sumber untuk ditinjau saat membuat inventory
 
