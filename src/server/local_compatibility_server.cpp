@@ -754,7 +754,7 @@ void LocalCompatibilityServer::dispatch(
                 reject(socket, 503, "throwables_unavailable");
                 return;
             }
-            ThrowablesResult result;
+            games::ThrowablesResult result;
             if (path == "/api/throwables/settings") {
                 const QJsonDocument document = QJsonDocument::fromJson(request.body);
                 if (!document.isObject()) {
@@ -2841,7 +2841,7 @@ void LocalCompatibilityServer::serveChatSimulation(
         QPointer<QTcpSocket> guardedSocket(socket);
         QPointer<LocalCompatibilityServer> guardedServer(this);
         const auto finishResponse =
-            [guardedServer, guardedSocket, response](QVariantMap command) mutable {
+            [guardedServer, guardedSocket, response](QVariantMap command) {
                 if (!guardedServer || !guardedSocket) {
                     return;
                 }
@@ -2858,7 +2858,7 @@ void LocalCompatibilityServer::serveChatSimulation(
             hostedThrowEventId,
             hostedThrowDescription,
             hostedThrowIdempotencyKey
-        ](const QString &failureReason, const QString &failureMessage) mutable {
+        ](const QString &failureReason, const QString &failureMessage) {
             if (hostedThrowPrice <= 0) {
                 finishResponse({
                     {"handled", true}, {"success", false},
@@ -2897,7 +2897,7 @@ void LocalCompatibilityServer::serveChatSimulation(
                 [finishResponse, failureReason, failureMessage](
                     bool refundRequestSucceeded,
                     QVariantMap refundResult,
-                    QString refundError) mutable {
+                    QString refundError) {
                     const bool refundSucceeded = refundRequestSucceeded &&
                         refundResult.value("success").toBool();
                     finishResponse({

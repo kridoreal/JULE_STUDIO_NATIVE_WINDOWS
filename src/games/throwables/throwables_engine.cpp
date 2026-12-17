@@ -567,8 +567,8 @@ QVariantMap ThrowablesEngine::resolvePlayerCoordinates(
     const QString &aspect, int preferredOffset) const
 {
     const QString key = playerKey(platform, platformUserId);
-    const QVector<PositionSlot> &slots =
-        aspect == "9:16" ? kPortraitSlots : kLandscapeSlots;
+    const int slotCount =
+        aspect == "9:16" ? kPortraitSlots.size() : kLandscapeSlots.size();
     const QVariantMap custom = positions_.value(key).toMap();
     if (!custom.isEmpty()) {
         QVariantMap coordinates = custom.value(
@@ -584,8 +584,13 @@ QVariantMap ThrowablesEngine::resolvePlayerCoordinates(
 
     const int slotIndex = static_cast<int>(
         (positionHash(key) + static_cast<quint64>(preferredOffset)) %
-        static_cast<quint64>(slots.size()));
-    const PositionSlot &slot = slots.at(slotIndex);
+        static_cast<quint64>(slotCount));
+    PositionSlot slot;
+    if (aspect == "9:16") {
+        slot = kPortraitSlots.at(slotIndex);
+    } else {
+        slot = kLandscapeSlots.at(slotIndex);
+    }
     return {
         {"xPct", slot.xPct}, {"yPct", slot.yPct},
         {"anchor", QString::fromLatin1(slot.anchor)},
@@ -604,13 +609,18 @@ QVariantMap ThrowablesEngine::resolveThrowPair(
         const double dx = from.value("xPct").toDouble() - to.value("xPct").toDouble();
         const double dy = from.value("yPct").toDouble() - to.value("yPct").toDouble();
         if (std::sqrt(dx * dx + dy * dy) < 22.0) {
-            const QVector<PositionSlot> &slots =
-                aspect == "9:16" ? kPortraitSlots : kLandscapeSlots;
+            const int slotCount =
+                aspect == "9:16" ? kPortraitSlots.size() : kLandscapeSlots.size();
             if (!to.value("custom").toBool()) {
                 const int fromIndex = std::max(0, from.value("slotIndex").toInt());
                 const int alternate =
-                    (fromIndex + slots.size() / 2) % slots.size();
-                const PositionSlot &slot = slots.at(alternate);
+                    (fromIndex + slotCount / 2) % slotCount;
+                PositionSlot slot;
+                if (aspect == "9:16") {
+                    slot = kPortraitSlots.at(alternate);
+                } else {
+                    slot = kLandscapeSlots.at(alternate);
+                }
                 to = {
                     {"xPct", slot.xPct}, {"yPct", slot.yPct},
                     {"anchor", QString::fromLatin1(slot.anchor)},

@@ -222,7 +222,7 @@ void HostedCloudClient::restoreSession()
                         emit sessionChanged(user());
                         setStatus(QStringLiteral("Sesi JULE Cloud dipulihkan."));
                     } catch (const std::exception &) {
-                        session_.clear();
+                        session_ = QJsonObject{};
                         emit sessionChanged({});
                         setStatus(QStringLiteral(
                             "Sesi cloud terverifikasi, tetapi tidak dapat disimpan dengan aman."));
@@ -301,7 +301,7 @@ void HostedCloudClient::login(const QString &username, const QString &password)
                              user().value(QStringLiteral("role")).toString()));
                 }
             } catch (const std::exception &) {
-                session_.clear();
+                session_ = QJsonObject{};
                 emit sessionChanged({});
                 setStatus(QStringLiteral(
                     "Login berhasil, tetapi sesi tidak dapat disimpan dengan aman. Tidak ada sesi lokal yang dipertahankan."));
@@ -337,7 +337,7 @@ void HostedCloudClient::logout()
             "Logout dibatalkan karena sesi tidak dapat dihapus dari Windows Credential Manager."));
         return;
     }
-    session_.clear();
+    session_ = QJsonObject{};
     emit sessionChanged({});
     setBusy(true);
     send(
@@ -391,12 +391,12 @@ void HostedCloudClient::changePassword(
             }
             try {
                 clearSession();
-                session_.clear();
+                session_ = QJsonObject{};
                 emit sessionChanged({});
                 setStatus(QStringLiteral(
                     "Kata sandi berubah. Silakan masuk kembali dengan kata sandi baru."));
             } catch (const std::exception &) {
-                session_.clear();
+                session_ = QJsonObject{};
                 emit sessionChanged({});
                 setStatus(QStringLiteral(
                     "Kata sandi berubah, tetapi sesi lokal tidak dapat dihapus. Hapus sesi dari Credential Manager lalu masuk kembali."));
@@ -1004,7 +1004,7 @@ void HostedCloudClient::invalidateSession()
         setStatus(QStringLiteral(
             "Sesi tidak valid, tetapi tidak dapat dihapus dari Windows Credential Manager."));
     }
-    session_.clear();
+    session_ = QJsonObject{};
     emit sessionChanged({});
 }
 

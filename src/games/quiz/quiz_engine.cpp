@@ -183,7 +183,12 @@ void QuizEngine::nextQuestion()
     const QVariantMap question = questions_.at(currentIndex_).toMap();
     currentAnswerRaw_ = question.value("answer").toString().trimmed();
     currentAnswer_ = normalize(currentAnswerRaw_);
-    currentQuestionNo_ = question.value("no").toInt(currentIndex_ + 1);
+    bool questionNumberValid = false;
+    currentQuestionNo_ =
+        question.value("no").toInt(&questionNumberValid);
+    if (!questionNumberValid) {
+        currentQuestionNo_ = currentIndex_ + 1;
+    }
     currentWinnerKeys_.clear();
     winners_.clear();
 
