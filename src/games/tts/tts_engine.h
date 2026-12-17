@@ -61,7 +61,7 @@ private slots:
     void onTick();
 
 private:
-    void beginRound();
+    bool beginRound();
     void beginThemeTransition(
         const QString &theme,
         const QStringList &winners,
@@ -85,6 +85,7 @@ private:
     int round_ = 0;
     int secondsRemaining_ = 0;
     QVariantList answers_;
+    QVariantMap grid_;
     QVariantList leaderboard_;
     QHash<QString, int> leaderboardScores_;
     QHash<QString, int> leaderboardSolved_;

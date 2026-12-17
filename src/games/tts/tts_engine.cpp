@@ -1,10 +1,13 @@
 #include "tts_engine.h"
 
 #include <QHash>
+#include <QPair>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QVector>
 
 #include <algorithm>
+#include <functional>
 
 namespace jule::games {
 namespace {
@@ -25,17 +28,17 @@ const QHash<QString, QVariantList> kThemeWords = {
         QVariantMap{{"answer","RAWON"},{"clue","Masakan berkuah hitam khas Jawa Timur."},{"points",5}}
     }},
     {"hewan langka", QVariantList{
-        QVariantMap{{"answer","KOMODO"},{"clue","Kadal terbesar yang hidup di Indonesia."},{"points",10}},
+        QVariantMap{{"answer","BADAK"},{"clue","Mamalia besar bercula."},{"points",10}},
         QVariantMap{{"answer","PANDA"},{"clue","Beruang hitam-putih pemakan bambu."},{"points",5}},
-        QVariantMap{{"answer","BADAK"},{"clue","Mamalia besar bercula."},{"points",5}},
-        QVariantMap{{"answer","TAPIR"},{"clue","Mamalia bercorak hitam-putih dengan moncong panjang."},{"points",5}},
-        QVariantMap{{"answer","PENYU"},{"clue","Reptil laut bercangkang yang bertelur di pantai."},{"points",5}}
+        QVariantMap{{"answer","KOMODO"},{"clue","Kadal terbesar yang hidup di Indonesia."},{"points",5}},
+        QVariantMap{{"answer","KAKAPO"},{"clue","Burung beo nokturnal langka dari Selandia Baru."},{"points",5}},
+        QVariantMap{{"answer","TAPIR"},{"clue","Mamalia bercorak hitam-putih dengan moncong panjang."},{"points",5}}
     }},
     {"teknologi masa depan", QVariantList{
         QVariantMap{{"answer","ROBOT"},{"clue","Mesin yang menjalankan tugas otomatis."},{"points",10}},
         QVariantMap{{"answer","DRONE"},{"clue","Kendaraan udara tanpa awak."},{"points",5}},
         QVariantMap{{"answer","SERVER"},{"clue","Komputer yang menyediakan layanan."},{"points",5}},
-        QVariantMap{{"answer","CHIP"},{"clue","Komponen kecil yang memproses informasi elektronik."},{"points",5}},
+        QVariantMap{{"answer","SENSOR"},{"clue","Komponen yang mendeteksi perubahan di lingkungan."},{"points",5}},
         QVariantMap{{"answer","DATA"},{"clue","Kumpulan fakta atau informasi."},{"points",5}}
     }},
     {"mitologi nusantara", QVariantList{
@@ -61,17 +64,17 @@ const QHash<QString, QVariantList> kThemeWords = {
     }},
     {"legenda horor", QVariantList{
         QVariantMap{{"answer","HANTU"},{"clue","Sosok gaib dalam cerita rakyat."},{"points",10}},
-        QVariantMap{{"answer","POCONG"},{"clue","Hantu cerita rakyat yang dibungkus kain kafan."},{"points",5}},
+        QVariantMap{{"answer","MALAM"},{"clue","Waktu gelap setelah matahari terbenam."},{"points",5}},
         QVariantMap{{"answer","KUNTI"},{"clue","Sebutan singkat yang sering dipakai untuk kuntilanak."},{"points",5}},
         QVariantMap{{"answer","MISTERI"},{"clue","Peristiwa aneh yang belum diketahui jawabannya."},{"points",5}},
-        QVariantMap{{"answer","JELANGKUNG"},{"clue","Permainan pemanggilan arwah dalam cerita rakyat."},{"points",5}}
+        QVariantMap{{"answer","PENUNGGU"},{"clue","Sosok gaib yang dipercaya menjaga suatu tempat."},{"points",5}}
     }},
     {"game rpg", QVariantList{
         QVariantMap{{"answer","QUEST"},{"clue","Misi yang harus diselesaikan dalam permainan."},{"points",10}},
         QVariantMap{{"answer","LEVEL"},{"clue","Tahap atau tingkat dalam sebuah permainan."},{"points",5}},
         QVariantMap{{"answer","SKILL"},{"clue","Kemampuan khusus yang dimiliki karakter."},{"points",5}},
-        QVariantMap{{"answer","MAGE"},{"clue","Karakter yang menggunakan sihir dalam permainan."},{"points",5}},
-        QVariantMap{{"answer","DUNGEON"},{"clue","Area bawah tanah yang berisi tantangan dan musuh."},{"points",5}}
+        QVariantMap{{"answer","BOSS"},{"clue","Musuh utama yang biasanya muncul di akhir tantangan."},{"points",5}},
+        QVariantMap{{"answer","MANTRA"},{"clue","Ucapan atau rangkaian kata untuk mengaktifkan sihir."},{"points",5}}
     }},
     {"transportasi", QVariantList{
         QVariantMap{{"answer","MOBIL"},{"clue","Kendaraan roda empat untuk mengangkut penumpang."},{"points",10}},
@@ -105,6 +108,292 @@ QString normalizeText(const QString &value)
     result.remove(QRegularExpression("[^A-Z0-9 ]"));
     result.replace(QRegularExpression("\\s+"), " ");
     return result;
+}
+
+struct CrosswordCell
+{
+    int row = 0;
+    int col = 0;
+    QChar letter;
+};
+
+struct WordPlacement
+{
+    int wordIndex = 0;
+    int row = 0;
+    int col = 0;
+    bool down = false;
+    QVector<CrosswordCell> cells;
+};
+
+struct PlacementCandidate
+{
+    int row = 0;
+    int col = 0;
+    bool down = false;
+    int crossings = 0;
+};
+
+bool occupiedAt(
+    const QVector<WordPlacement> &placements,
+    int row,
+    int col)
+{
+    for (const WordPlacement &placement : placements) {
+        for (const CrosswordCell &cell : placement.cells) {
+            if (cell.row == row && cell.col == col) return true;
+        }
+    }
+    return false;
+}
+
+int canPlaceWord(
+    const QString &word,
+    int row,
+    int col,
+    bool down,
+    const QVector<WordPlacement> &placements)
+{
+    constexpr int size = 21;
+    const int rowStep = down ? 1 : 0;
+    const int colStep = down ? 0 : 1;
+    int crossings = 0;
+
+    for (qsizetype index = 0; index < word.size(); ++index) {
+        const int currentRow = row + rowStep * static_cast<int>(index);
+        const int currentCol = col + colStep * static_cast<int>(index);
+        if (currentRow < 0 || currentCol < 0 ||
+            currentRow >= size || currentCol >= size) {
+            return -1;
+        }
+
+        QVector<int> crossingPlacements;
+        for (qsizetype placementIndex = 0;
+             placementIndex < placements.size(); ++placementIndex) {
+            const WordPlacement &placement = placements.at(placementIndex);
+            for (const CrosswordCell &cell : placement.cells) {
+                if (cell.row != currentRow || cell.col != currentCol) continue;
+                if (cell.letter != word.at(index) || placement.down == down) {
+                    return -1;
+                }
+                crossingPlacements.push_back(static_cast<int>(placementIndex));
+            }
+        }
+        if (!crossingPlacements.isEmpty()) ++crossings;
+
+        const QVector<QPair<int, int>> sideCells = down
+            ? QVector<QPair<int, int>>{{currentRow, currentCol - 1},
+                                       {currentRow, currentCol + 1}}
+            : QVector<QPair<int, int>>{{currentRow - 1, currentCol},
+                                       {currentRow + 1, currentCol}};
+        for (const auto &side : sideCells) {
+            if (side.first < 0 || side.second < 0 ||
+                side.first >= size || side.second >= size ||
+                !occupiedAt(placements, side.first, side.second)) {
+                continue;
+            }
+            bool belongsToCrossing = false;
+            for (const int placementIndex : crossingPlacements) {
+                const WordPlacement &placement = placements.at(placementIndex);
+                belongsToCrossing = std::any_of(
+                    placement.cells.cbegin(), placement.cells.cend(),
+                    [&side](const CrosswordCell &cell) {
+                        return cell.row == side.first && cell.col == side.second;
+                    });
+                if (belongsToCrossing) break;
+            }
+            if (!belongsToCrossing) return -1;
+        }
+    }
+
+    for (const auto &outside : {
+             QPair<int, int>{row - rowStep, col - colStep},
+             QPair<int, int>{row + rowStep * static_cast<int>(word.size()),
+                             col + colStep * static_cast<int>(word.size())}}) {
+        if (outside.first >= 0 && outside.second >= 0 &&
+            outside.first < size && outside.second < size &&
+            occupiedAt(placements, outside.first, outside.second)) {
+            return -1;
+        }
+    }
+    return crossings;
+}
+
+QVariantMap buildCrossword(QVariantList &entries)
+{
+    constexpr int size = 21;
+    const int center = size / 2;
+    QVector<WordPlacement> placements;
+
+    const auto candidatesFor = [&entries, center](
+                                   int wordIndex,
+                                   const QVector<WordPlacement> &current) {
+        const QString answer =
+            entries.at(wordIndex).toMap().value("answer").toString();
+        QVector<PlacementCandidate> candidates;
+        if (current.isEmpty()) {
+            candidates.push_back({
+                center,
+                center - answer.size() / 2,
+                false,
+                0
+            });
+            return candidates;
+        }
+
+        for (const WordPlacement &placement : current) {
+            const bool down = !placement.down;
+            for (qsizetype letterIndex = 0;
+                 letterIndex < answer.size(); ++letterIndex) {
+                for (const CrosswordCell &cell : placement.cells) {
+                    if (answer.at(letterIndex) != cell.letter) continue;
+                    const int row = down
+                        ? cell.row - static_cast<int>(letterIndex)
+                        : cell.row;
+                    const int col = down
+                        ? cell.col
+                        : cell.col - static_cast<int>(letterIndex);
+                    const int crossings =
+                        canPlaceWord(answer, row, col, down, current);
+                    if (crossings > 0) {
+                        candidates.push_back({row, col, down, crossings});
+                    }
+                }
+            }
+        }
+        std::sort(candidates.begin(), candidates.end(),
+                  [](const PlacementCandidate &left,
+                     const PlacementCandidate &right) {
+            if (left.crossings != right.crossings) {
+                return left.crossings > right.crossings;
+            }
+            if (left.row != right.row) return left.row < right.row;
+            if (left.col != right.col) return left.col < right.col;
+            return left.down < right.down;
+        });
+        candidates.erase(std::unique(
+            candidates.begin(), candidates.end(),
+            [](const PlacementCandidate &left, const PlacementCandidate &right) {
+                return left.row == right.row && left.col == right.col &&
+                       left.down == right.down;
+            }), candidates.end());
+        return candidates;
+    };
+
+    std::function<bool(int)> placeWord = [&](int wordIndex) {
+        if (wordIndex >= entries.size()) return true;
+        const QString answer =
+            entries.at(wordIndex).toMap().value("answer").toString();
+        for (const PlacementCandidate &candidate :
+             candidatesFor(wordIndex, placements)) {
+            if (canPlaceWord(answer, candidate.row, candidate.col,
+                             candidate.down, placements) < 0) {
+                continue;
+            }
+            WordPlacement placement{
+                wordIndex, candidate.row, candidate.col, candidate.down, {}
+            };
+            const int rowStep = candidate.down ? 1 : 0;
+            const int colStep = candidate.down ? 0 : 1;
+            for (qsizetype index = 0; index < answer.size(); ++index) {
+                placement.cells.push_back({
+                    candidate.row + rowStep * static_cast<int>(index),
+                    candidate.col + colStep * static_cast<int>(index),
+                    answer.at(index)
+                });
+            }
+            placements.push_back(placement);
+            if (placeWord(wordIndex + 1)) return true;
+            placements.pop_back();
+        }
+        return false;
+    };
+
+    if (entries.isEmpty() || !placeWord(0)) return {};
+
+    QHash<int, int> startingNumbers;
+    int nextNumber = 1;
+    for (const WordPlacement &placement : placements) {
+        const int key = placement.row * size + placement.col;
+        if (!startingNumbers.contains(key)) {
+            startingNumbers.insert(key, nextNumber++);
+        }
+        QVariantMap entry = entries.at(placement.wordIndex).toMap();
+        entry.insert("number", startingNumbers.value(key));
+        entry.insert("direction", placement.down ? "down" : "across");
+        entry.insert("length", entry.value("answer").toString().size());
+        entries[placement.wordIndex] = entry;
+    }
+
+    struct OccupiedCell
+    {
+        QChar letter;
+        QVariantList wordIndexes;
+    };
+    QHash<int, OccupiedCell> occupied;
+    for (const WordPlacement &placement : placements) {
+        for (qsizetype index = 0; index < placement.cells.size(); ++index) {
+            const CrosswordCell &cell = placement.cells.at(index);
+            const int key = cell.row * size + cell.col;
+            OccupiedCell current = occupied.value(key);
+            current.letter = cell.letter;
+            current.wordIndexes.push_back(QVariantMap{
+                {"wordIndex", placement.wordIndex},
+                {"index", static_cast<int>(index)}
+            });
+            occupied.insert(key, current);
+        }
+    }
+
+    int minRow = size;
+    int maxRow = 0;
+    int minCol = size;
+    int maxCol = 0;
+    for (auto it = occupied.cbegin(); it != occupied.cend(); ++it) {
+        const int row = it.key() / size;
+        const int col = it.key() % size;
+        minRow = qMin(minRow, row);
+        maxRow = qMax(maxRow, row);
+        minCol = qMin(minCol, col);
+        maxCol = qMax(maxCol, col);
+    }
+
+    QVariantList gridWords;
+    for (const WordPlacement &placement : placements) {
+        QVariantMap entry = entries.at(placement.wordIndex).toMap();
+        entry.insert("startRow", placement.row - minRow + 1);
+        entry.insert("startCol", placement.col - minCol + 1);
+        entries[placement.wordIndex] = entry;
+        gridWords.push_back(QVariantMap{
+            {"number", entry.value("number")},
+            {"direction", entry.value("direction")},
+            {"startRow", entry.value("startRow")},
+            {"startCol", entry.value("startCol")},
+            {"length", entry.value("length")}
+        });
+    }
+
+    QVariantList cells;
+    for (int row = minRow; row <= maxRow; ++row) {
+        for (int col = minCol; col <= maxCol; ++col) {
+            const int key = row * size + col;
+            if (!occupied.contains(key)) continue;
+            const OccupiedCell cell = occupied.value(key);
+            cells.push_back(QVariantMap{
+                {"row", row - minRow + 1},
+                {"col", col - minCol + 1},
+                {"letter", QString(cell.letter)},
+                {"number", startingNumbers.value(key)},
+                {"wordIndexes", cell.wordIndexes}
+            });
+        }
+    }
+    return {
+        {"rows", maxRow - minRow + 1},
+        {"cols", maxCol - minCol + 1},
+        {"cells", cells},
+        {"words", gridWords}
+    };
 }
 
 } // namespace
@@ -153,7 +442,11 @@ TtsOperation TtsEngine::start(const QString &theme)
     leaderboardSolved_.clear();
     leaderboard_.clear();
     lastWinner_.clear();
-    beginRound();
+    if (!beginRound()) {
+        emit stateChanged();
+        return {false, "tts_crossword_generation_failed",
+                "Grid crossword tidak dapat dibuat untuk tema ini."};
+    }
     emit stateChanged();
     return {true, {}, "Game TTS dimulai."};
 }
@@ -178,6 +471,7 @@ TtsOperation TtsEngine::startThemeSession()
     round_ = 0;
     secondsRemaining_ = 0;
     answers_.clear();
+    grid_.clear();
     leaderboard_.clear();
     leaderboardScores_.clear();
     leaderboardSolved_.clear();
@@ -377,6 +671,7 @@ TtsOperation TtsEngine::stop()
     paused_ = false;
     status_ = "idle";
     answers_.clear();
+    grid_.clear();
     lastWinner_.clear();
     emit stateChanged();
     return {true, {}, "Game TTS dihentikan."};
@@ -415,7 +710,11 @@ TtsOperation TtsEngine::nextRound()
         return {false, "tts_round_limit", "Semua ronde TTS telah dimainkan."};
     }
     ++round_;
-    beginRound();
+    if (!beginRound()) {
+        emit stateChanged();
+        return {false, "tts_crossword_generation_failed",
+                "Grid crossword tidak dapat dibuat untuk ronde berikutnya."};
+    }
     emit stateChanged();
     return {true, {}, "Ronde TTS berikutnya dimulai."};
 }
@@ -435,13 +734,12 @@ TtsAnswerResult TtsEngine::processChatAnswer(
         if (normalizedMessage != normalizeText(expected)) continue;
 
         const int points = answer.value("points").toInt();
+        const QString wordId = answer.value("wordId").toString();
         answer.insert("solved", true);
         answer.insert("solvedBy", username);
-        QString wordId;
         for (qsizetype index = 0; index < answers_.size(); ++index) {
             if (answers_.at(index).toMap().value("answer").toString() == expected) {
                 answers_[index] = answer;
-                wordId = QStringLiteral("r%1-w%2").arg(round_).arg(index + 1);
                 break;
             }
         }
@@ -548,6 +846,14 @@ QVariantMap TtsEngine::overlayState() const
             {"timer", phaseSeconds}
         };
     }
+    if (status_ == "round_error") {
+        return {
+            {"mode", QStringLiteral("tts")},
+            {"type", QStringLiteral("tts_error")},
+            {"error", QStringLiteral("Grid crossword tidak dapat dibuat untuk ronde ini.")},
+            {"status", status_}
+        };
+    }
 
     const bool revealAnswers = status_ == "round_complete";
     QVariantList words;
@@ -561,9 +867,11 @@ QVariantMap TtsEngine::overlayState() const
         ++number;
         if (solved) ++solvedCount;
         QVariantMap publicWord{
-            {"wordId", QStringLiteral("r%1-w%2").arg(round_).arg(number)},
-            {"number", number},
-            {"direction", number % 2 == 0 ? QStringLiteral("down") : QStringLiteral("across")},
+            {"wordId", word.value("wordId")},
+            {"number", word.value("number", number)},
+            {"direction", word.value("direction")},
+            {"startRow", word.value("startRow")},
+            {"startCol", word.value("startCol")},
             {"length", answer.size()},
             {"clue", word.value("clue")},
             {"points", word.value("points")},
@@ -572,6 +880,47 @@ QVariantMap TtsEngine::overlayState() const
         };
         if (solved || revealAnswers) publicWord.insert("answer", answer);
         words.push_back(publicWord);
+    }
+
+    QVariantMap publicGrid;
+    if (!grid_.isEmpty()) {
+        QVariantList cells;
+        const QVariantList gridCells = grid_.value("cells").toList();
+        for (const QVariant &entry : gridCells) {
+            const QVariantMap cell = entry.toMap();
+            const QVariantList wordIndexes = cell.value("wordIndexes").toList();
+            QString letter;
+            bool solved = false;
+            for (const QVariant &indexEntry : wordIndexes) {
+                const QVariantMap index = indexEntry.toMap();
+                const int wordIndex = index.value("wordIndex").toInt();
+                if (wordIndex < 0 || wordIndex >= answers_.size()) continue;
+                const QVariantMap word = answers_.at(wordIndex).toMap();
+                const bool wordSolved = word.value("solved").toBool();
+                solved = solved || wordSolved;
+                if (!letter.isEmpty() || (!wordSolved && !revealAnswers)) continue;
+                const QString answer = word.value("answer").toString();
+                const int letterIndex = index.value("index").toInt();
+                if (letterIndex >= 0 && letterIndex < answer.size()) {
+                    letter = answer.mid(letterIndex, 1);
+                }
+            }
+            QVariantMap publicCell{
+                {"row", cell.value("row")},
+                {"col", cell.value("col")},
+                {"number", cell.value("number")},
+                {"letter", letter},
+                {"solved", solved},
+                {"wordIndexes", wordIndexes}
+            };
+            if (revealAnswers) publicCell.insert("revealed", true);
+            cells.push_back(publicCell);
+        }
+        publicGrid = {
+            {"rows", grid_.value("rows")},
+            {"cols", grid_.value("cols")},
+            {"cells", cells}
+        };
     }
 
     QString type = QStringLiteral("tts_round");
@@ -591,7 +940,7 @@ QVariantMap TtsEngine::overlayState() const
                                      : round_ <= 6 ? QStringLiteral("MEDIUM")
                                                    : QStringLiteral("HARD")},
         {"words", words},
-        {"grid", QVariant()},
+        {"grid", publicGrid.isEmpty() ? QVariant() : QVariant(publicGrid)},
         {"sharedLetters", QString()},
         {"solvedCount", solvedCount},
         {"totalWords", words.size()},
@@ -619,19 +968,29 @@ void TtsEngine::onTick()
     emit stateChanged();
 }
 
-void TtsEngine::beginRound()
+bool TtsEngine::beginRound()
 {
     answers_.clear();
+    grid_.clear();
     lastWinner_.clear();
     const QVariantList words = selectWords(theme_);
-    for (const QVariant &entry : words) {
+    for (qsizetype index = 0; index < words.size(); ++index) {
+        const QVariant &entry = words.at(index);
         QVariantMap word = entry.toMap();
+        word.insert("wordId", QStringLiteral("r%1-w%2").arg(round_).arg(index + 1));
         word.insert("solved", false);
         answers_.push_back(word);
+    }
+    grid_ = buildCrossword(answers_);
+    if (grid_.isEmpty()) {
+        timer_.stop();
+        status_ = "round_error";
+        return false;
     }
     secondsRemaining_ = 300;
     status_ = "round_playing";
     timer_.start();
+    return true;
 }
 
 QString TtsEngine::normalizedAnswer(const QString &value) const

@@ -26,6 +26,12 @@ void TtsEngineTest::startsAnswersAndPauses()
     QCOMPARE(engine.publicState().value("status").toString(),
              QString("round_playing"));
     QVERIFY(!engine.publicState().value("answers").toList().isEmpty());
+    const QVariantMap grid = engine.overlayState().value("grid").toMap();
+    QVERIFY(grid.value("rows").toInt() > 0);
+    QVERIFY(!grid.value("cells").toList().isEmpty());
+    for (const QVariant &cell : grid.value("cells").toList()) {
+        QVERIFY(cell.toMap().value("letter").toString().isEmpty());
+    }
     QVERIFY(engine.pause().success);
     QCOMPARE(engine.publicState().value("status").toString(),
              QString("paused"));
@@ -45,6 +51,16 @@ void TtsEngineTest::awardsCorrectAnswers()
     const QVariantMap overlay = engine.overlayState();
     QCOMPARE(overlay.value("mode").toString(), QString("tts"));
     QCOMPARE(overlay.value("type").toString(), QString("tts_success"));
+    const QVariantMap grid = overlay.value("grid").toMap();
+    const QVariantList gridCells = grid.value("cells").toList();
+    QVERIFY(std::any_of(
+        gridCells.cbegin(),
+        gridCells.cend(),
+        [](const QVariant &entry) {
+            const QVariantMap cell = entry.toMap();
+            return cell.value("solved").toBool() &&
+                   !cell.value("letter").toString().isEmpty();
+        }));
     const QVariantList words = overlay.value("words").toList();
     QVERIFY(std::any_of(words.cbegin(), words.cend(), [](const QVariant &entry) {
         const QVariantMap word = entry.toMap();
@@ -83,6 +99,8 @@ void TtsEngineTest::collectsAndVotesForThemes()
     QVERIFY(engine.startThemeSession().success);
     QCOMPARE(engine.overlayState().value("type").toString(),
              QString("tts_theme_collection"));
+    QCOMPARE(engine.overlayState().value("supportedThemes").toStringList().size(),
+             10);
     QVERIFY(engine.suggestTheme("viewer-1", "Viewer One", "tiktok", "anime"));
     QVERIFY(!engine.suggestTheme("viewer-1", "Viewer One", "tiktok", "makanan"));
     QVERIFY(!engine.suggestTheme("viewer-2", "Viewer Two", "youtube", "tema bebas"));
@@ -127,6 +145,8 @@ void TtsEngineTest::suppliesFiveWordsForEverySupportedTheme()
         const auto started = engine.start(theme);
         QVERIFY2(started.success, qPrintable(theme));
         QCOMPARE(engine.publicState().value("answers").toList().size(), 5);
+        QVERIFY(engine.overlayState().value("grid").toMap()
+                    .value("rows").toInt() > 0);
         QVERIFY(engine.stop().success);
     }
 }
