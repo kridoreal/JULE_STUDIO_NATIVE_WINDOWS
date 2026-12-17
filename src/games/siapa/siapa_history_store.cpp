@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QList>
 #include <QPair>
 #include <QSaveFile>
 #include <QSet>
@@ -208,7 +209,10 @@ bool SiapaHistoryStore::recordGameResult(
         const QVariantMap sourcePlayer = playerValue.toMap();
         const QString username = normalizeUsername(
             sourcePlayer.value("username").toString());
-        const QString displayName = sourcePlayer.value("displayName").toString(username);
+        QString displayName = sourcePlayer.value("displayName").toString().trimmed();
+        if (displayName.isEmpty()) {
+            displayName = username;
+        }
         bool pointsValid = false;
         bool rankValid = false;
         bool survivedRoundsValid = false;

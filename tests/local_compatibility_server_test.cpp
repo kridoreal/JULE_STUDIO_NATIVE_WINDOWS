@@ -403,6 +403,26 @@ void LocalCompatibilityServerTest::startsSiapaAndRoutesSimulatedPlayerCommands()
     QVERIFY(leaderboard.startsWith("HTTP/1.1 200 OK"));
     QVERIFY(QJsonDocument::fromJson(responseBody(leaderboard))
         .object().value("leaderboard").toArray().isEmpty());
+    QVERIFY(siapaHistoryStore.recordGameResult(
+        "server-api-fixture",
+        {QVariantMap{
+            {"username", "history-viewer"},
+            {"displayName", "History Viewer"},
+            {"points", 25},
+            {"rank", 1},
+            {"survivedRounds", 2}
+        }},
+        2,
+        true));
+    const QByteArray populatedLeaderboard = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/siapa/leaderboard?limit=1"));
+    QVERIFY(populatedLeaderboard.startsWith("HTTP/1.1 200 OK"));
+    const QJsonArray leaderboardEntries = QJsonDocument::fromJson(
+        responseBody(populatedLeaderboard)).object().value("leaderboard").toArray();
+    QCOMPARE(leaderboardEntries.size(), 1);
+    QCOMPARE(leaderboardEntries.first().toObject().value("username").toString(),
+             QString("history-viewer"));
 
     const QByteArray joined = sendRequest(
         server.port(),
