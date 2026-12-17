@@ -491,14 +491,18 @@ QWidget *MainWindow::createTtsPage()
     auto *pause = new QPushButton(tr("Jeda"), page);
     auto *resume = new QPushButton(tr("Lanjut"), page);
     auto *next = new QPushButton(tr("Ronde berikut"), page);
+    auto *regenerate = new QPushButton(tr("Buat ulang puzzle"), page);
     auto *stop = new QPushButton(tr("Hentikan"), page);
+    auto *reset = new QPushButton(tr("Reset"), page);
     buttons->addWidget(start);
     buttons->addWidget(startCommunity);
     buttons->addWidget(selectTheme);
     buttons->addWidget(pause);
     buttons->addWidget(resume);
     buttons->addWidget(next);
+    buttons->addWidget(regenerate);
     buttons->addWidget(stop);
+    buttons->addWidget(reset);
     buttons->addStretch(1);
     layout->addLayout(buttons);
     layout->addWidget(status);
@@ -603,8 +607,12 @@ QWidget *MainWindow::createTtsPage()
             [action] { action("resume", {}); });
     connect(next, &QPushButton::clicked, this,
             [action] { action("next", {}); });
+    connect(regenerate, &QPushButton::clicked, this,
+            [action] { action("regenerate", {}); });
     connect(stop, &QPushButton::clicked, this,
             [action] { action("stop", {}); });
+    connect(reset, &QPushButton::clicked, this,
+            [action] { action("reset", {}); });
     return page;
 }
 

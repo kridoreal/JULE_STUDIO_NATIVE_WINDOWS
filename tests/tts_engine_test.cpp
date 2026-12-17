@@ -20,6 +20,8 @@ private slots:
     void configuresTtsDurationsAndRewards();
     void supportsFiveToEightWordsAndAvoidsRecentRepeats();
     void preferredThemeCanSkipCommunityVoting();
+    void regeneratesOnlyUnsolvedRounds();
+    void resetClearsSessionState();
     void solvingAllWordsClosesRound();
     void roundTimeoutRevealsAnswers();
 };
@@ -299,6 +301,51 @@ void TtsEngineTest::preferredThemeCanSkipCommunityVoting()
     QCOMPARE(engine.overlayState().value("themeSource").toString(),
              QString("host"));
     QVERIFY(engine.stop().success);
+}
+
+void TtsEngineTest::regeneratesOnlyUnsolvedRounds()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.start("makanan indonesia").success);
+    const QVariantList firstAnswers =
+        engine.publicState().value("answers").toList();
+    const auto regenerated = engine.regenerateRound();
+    QVERIFY(regenerated.success);
+    QCOMPARE(engine.publicState().value("round").toInt(), 1);
+    const QVariantList replacementAnswers =
+        engine.publicState().value("answers").toList();
+    QVERIFY(!replacementAnswers.isEmpty());
+    bool hasReplacement = false;
+    for (const QVariant &entry : replacementAnswers) {
+        const QString answer = entry.toMap().value("answer").toString();
+        const bool appearedBefore = std::any_of(
+            firstAnswers.cbegin(), firstAnswers.cend(),
+            [&answer](const QVariant &previous) {
+                return previous.toMap().value("answer").toString() == answer;
+            });
+        hasReplacement = hasReplacement || !appearedBefore;
+    }
+    QVERIFY(hasReplacement);
+
+    const QString solvedAnswer =
+        replacementAnswers.first().toMap().value("answer").toString();
+    QVERIFY(engine.processChatAnswer("viewer", solvedAnswer).correct);
+    QVERIFY(!engine.regenerateRound().success);
+    QVERIFY(engine.stop().success);
+}
+
+void TtsEngineTest::resetClearsSessionState()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.start("makanan indonesia").success);
+    QVERIFY(engine.processChatAnswer("viewer", "SATE").correct);
+    QVERIFY(engine.reset().success);
+    QVERIFY(!engine.isActive());
+    QCOMPARE(engine.publicState().value("status").toString(), QString("idle"));
+    QVERIFY(engine.publicState().value("theme").toString().isEmpty());
+    QVERIFY(engine.publicState().value("answers").toList().isEmpty());
+    QVERIFY(engine.publicState().value("leaderboard").toList().isEmpty());
+    QVERIFY(engine.reset().success);
 }
 
 void TtsEngineTest::solvingAllWordsClosesRound()

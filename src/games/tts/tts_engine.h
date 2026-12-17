@@ -45,9 +45,11 @@ public:
         const QString &message);
     bool castThemeVote(const QString &userId, const QString &vote);
     TtsOperation stop();
+    TtsOperation reset();
     TtsOperation pause();
     TtsOperation resume();
     TtsOperation nextRound();
+    TtsOperation regenerateRound();
     TtsAnswerResult processChatAnswer(
         const QString &username,
         const QString &message);

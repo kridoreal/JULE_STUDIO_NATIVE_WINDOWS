@@ -935,6 +935,36 @@ TtsOperation TtsEngine::stop()
     return {true, {}, "Game TTS dihentikan."};
 }
 
+TtsOperation TtsEngine::reset()
+{
+    timer_.stop();
+    phaseTimer_.stop();
+    completionTimer_.stop();
+    active_ = false;
+    paused_ = false;
+    status_ = "idle";
+    theme_.clear();
+    themeSource_.clear();
+    themeOptions_.clear();
+    themeWinners_.clear();
+    suggestions_.clear();
+    themeVotes_.clear();
+    themeTally_.clear();
+    round_ = 0;
+    secondsRemaining_ = 0;
+    roundExpired_ = false;
+    answers_.clear();
+    usedAnswers_.clear();
+    sharedLetters_.clear();
+    grid_.clear();
+    leaderboard_.clear();
+    leaderboardScores_.clear();
+    leaderboardSolved_.clear();
+    lastWinner_.clear();
+    emit stateChanged();
+    return {true, {}, "Game TTS direset."};
+}
+
 TtsOperation TtsEngine::pause()
 {
     if (!active_ || paused_ || status_ != "round_playing") {
@@ -972,6 +1002,32 @@ TtsOperation TtsEngine::nextRound()
     phaseTimer_.stop();
     status_ = "round_transition";
     return advanceRound();
+}
+
+TtsOperation TtsEngine::regenerateRound()
+{
+    if (!active_ || status_ != "round_playing" || round_ <= 0) {
+        return {false, "tts_cannot_regenerate",
+                "Puzzle hanya dapat dibuat ulang saat ronde berjalan."};
+    }
+    const bool hasSolvedAnswer = std::any_of(
+        answers_.cbegin(), answers_.cend(), [](const QVariant &entry) {
+            return entry.toMap().value("solved").toBool();
+        });
+    if (hasSolvedAnswer) {
+        return {false, "tts_round_has_solved_answers",
+                "Puzzle tidak dapat dibuat ulang setelah ada jawaban benar."};
+    }
+
+    timer_.stop();
+    phaseTimer_.stop();
+    if (!beginRound()) {
+        emit stateChanged();
+        return {false, "tts_crossword_generation_failed",
+                "Puzzle pengganti tidak dapat dibuat."};
+    }
+    emit stateChanged();
+    return {true, {}, "Puzzle ronde berhasil dibuat ulang."};
 }
 
 TtsOperation TtsEngine::advanceRound()

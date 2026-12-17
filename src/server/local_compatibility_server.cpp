@@ -1081,6 +1081,8 @@ void LocalCompatibilityServer::dispatch(
                 result = theme.isEmpty()
                     ? ttsEngine_.startThemeSession()
                     : ttsEngine_.start(theme);
+            } else if (action == "reset") {
+                result = ttsEngine_.reset();
             } else if (action == "stop") {
                 result = ttsEngine_.stop();
             } else if (action == "pause") {
@@ -1089,6 +1091,8 @@ void LocalCompatibilityServer::dispatch(
                 result = ttsEngine_.resume();
             } else if (action == "next") {
                 result = ttsEngine_.nextRound();
+            } else if (action == "regenerate") {
+                result = ttsEngine_.regenerateRound();
             } else if (action == "select-theme") {
                 result = ttsEngine_.selectTheme(input.value("theme").toString());
             } else {

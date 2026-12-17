@@ -947,6 +947,11 @@ void LocalCompatibilityServerTest::persistsTtsSettingsThroughCompatibilityApi()
             "/api/tts/action",
             R"({"action":"start","theme":"makanan indonesia"})"));
     QVERIFY(started.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray regenerated = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/tts/action",
+            R"({"action":"regenerate"})"));
+    QVERIFY(regenerated.startsWith("HTTP/1.1 200 OK"));
     const QByteArray blockedUpdate = sendRequest(
         server.port(),
         requestFor(
@@ -960,6 +965,11 @@ void LocalCompatibilityServerTest::persistsTtsSettingsThroughCompatibilityApi()
         requestFor(server.port(), "POST", "/api/tts/action",
             R"({"action":"stop"})"));
     QVERIFY(stopped.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray reset = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/tts/action",
+            R"({"action":"reset"})"));
+    QVERIFY(reset.startsWith("HTTP/1.1 200 OK"));
 }
 
 void LocalCompatibilityServerTest::ttsCollectsThemeSuggestionsFromChat()
