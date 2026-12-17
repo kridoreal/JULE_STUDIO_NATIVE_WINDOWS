@@ -49,6 +49,8 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
       settings_(settingsStore_.load()),
       labirinHistoryStore_(QDir(appDataDirectory_).filePath("labirin-history.json")),
       siapaHistoryStore_(QDir(appDataDirectory_).filePath("siapa-history.json")),
+      quizQuestionGenerator_(
+          QDir(appDataDirectory_).filePath("quiz-questions.json")),
       localServer_(
           labirinGame_,
           QDir(QCoreApplication::applicationDirPath()).filePath("resources/overlay"),
@@ -566,7 +568,7 @@ QWidget *MainWindow::createQuizPage()
     layout->addWidget(heading);
 
     auto *description = new QLabel(
-        tr("Masukkan daftar soal JSON untuk memainkan mode lokal. Gemini, TTS, live command, dan cloud points belum dipindahkan."),
+        tr("Masukkan soal JSON atau buat set soal dengan Gemini menggunakan API key tersimpan. TTS, live command, dan cloud points belum dipindahkan."),
         page);
     description->setWordWrap(true);
     layout->addWidget(description);
@@ -576,6 +578,15 @@ QWidget *MainWindow::createQuizPage()
         QStringLiteral("[\n  {\"clue\":\"Buah berwarna kuning\",\"answer\":\"pisang\"}\n]"));
     quizQuestions_->setMaximumHeight(150);
     layout->addWidget(quizQuestions_);
+
+    auto *generationRow = new QHBoxLayout();
+    quizTopic_ = new QLineEdit(page);
+    quizTopic_->setText(tr("umum"));
+    quizTopic_->setPlaceholderText(tr("Tema soal"));
+    quizGenerateButton_ = new QPushButton(tr("Buat soal dengan Gemini"), page);
+    generationRow->addWidget(quizTopic_, 1);
+    generationRow->addWidget(quizGenerateButton_);
+    layout->addLayout(generationRow);
 
     auto *actions = new QHBoxLayout();
     quizStartButton_ = new QPushButton(tr("Mulai Quiz"), page);
@@ -598,11 +609,74 @@ QWidget *MainWindow::createQuizPage()
 
     quizStatus_ = new QLabel(page);
     layout->addWidget(quizStatus_);
+    try {
+        const QVariantList savedQuestions =
+            quizQuestionGenerator_.loadSavedQuestions();
+        if (!savedQuestions.isEmpty()) {
+            quizQuestions_->setPlainText(QString::fromUtf8(
+                QJsonDocument::fromVariant(QVariant(savedQuestions))
+                    .toJson(QJsonDocument::Indented)));
+            quizStatus_->setText(
+                tr("Memuat %1 soal Gemini tersimpan.").arg(savedQuestions.size()));
+        }
+    } catch (const std::exception &error) {
+        quizStatus_->setText(
+            tr("Soal tersimpan tidak dapat dibaca: %1")
+                .arg(QString::fromLocal8Bit(error.what())));
+    }
     quizPreview_ = new QPlainTextEdit(page);
     quizPreview_->setReadOnly(true);
     quizPreview_->setPlaceholderText(tr("Pertanyaan dan skor sesi tampil di sini."));
     layout->addWidget(quizPreview_, 1);
 
+    connect(&quizQuestionGenerator_, &games::QuizQuestionGenerator::runningChanged,
+            this, [this](bool running) {
+        quizGenerateButton_->setEnabled(!running);
+        quizStartButton_->setEnabled(
+            !running &&
+            !quizEngine_.hasVisibleState() &&
+            !siapaEngine_.isActive() &&
+            !labirinGame_.isActive() &&
+            !votingEngine_.isActive() &&
+            !votingEngine_.isShowingFinalResult());
+        if (running) {
+            quizStatus_->setText(tr("Meminta set soal ke Gemini..."));
+        }
+    });
+    connect(&quizQuestionGenerator_, &games::QuizQuestionGenerator::generated,
+            this, [this](const QVariantList &questions) {
+        quizQuestions_->setPlainText(QString::fromUtf8(
+            QJsonDocument::fromVariant(QVariant(questions))
+                .toJson(QJsonDocument::Indented)));
+        quizStatus_->setText(
+            tr("%1 soal Gemini siap. Tinjau sebelum memulai Quiz.")
+                .arg(questions.size()));
+    });
+    connect(&quizQuestionGenerator_, &games::QuizQuestionGenerator::failed,
+            this, [this](const QString &message) {
+        quizStatus_->setText(tr("Pembuatan soal gagal: %1").arg(message));
+    });
+    connect(quizGenerateButton_, &QPushButton::clicked, this, [this] {
+        if (quizEngine_.hasVisibleState() || labirinGame_.isActive() ||
+            votingEngine_.isActive() || siapaEngine_.isActive()) {
+            quizStatus_->setText(tr("Selesaikan game lain sebelum membuat soal."));
+            return;
+        }
+        try {
+            const auto apiKey = credentialStore_.read(CredentialId::GeminiApiKey);
+            if (!apiKey) {
+                quizStatus_->setText(
+                    tr("Simpan Gemini API key di Pengaturan terlebih dahulu."));
+                return;
+            }
+            quizQuestionGenerator_.generate(
+                quizTopic_->text(), *apiKey, settings_.geminiModel);
+        } catch (const std::exception &error) {
+            quizStatus_->setText(
+                tr("Gemini API key tidak dapat dibaca: %1")
+                    .arg(QString::fromLocal8Bit(error.what())));
+        }
+    });
     connect(quizStartButton_, &QPushButton::clicked, this, [this] {
         QJsonParseError parseError;
         const QJsonDocument document = QJsonDocument::fromJson(
@@ -683,6 +757,7 @@ void MainWindow::refreshQuizPage()
     quizStartButton_->setEnabled(
         !quizEngine_.isActive() &&
         !quizEngine_.hasVisibleState() &&
+        !quizQuestionGenerator_.isRunning() &&
         !siapaEngine_.isActive() &&
         !labirinGame_.isActive() &&
         !votingEngine_.isActive() &&

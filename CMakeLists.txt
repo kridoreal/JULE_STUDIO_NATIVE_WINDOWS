@@ -23,6 +23,8 @@ qt_add_executable(JuleStudioNative WIN32
     src/credential_store.h
     src/games/quiz/quiz_engine.cpp
     src/games/quiz/quiz_engine.h
+    src/games/quiz/quiz_question_generator.cpp
+    src/games/quiz/quiz_question_generator.h
     src/games/siapa/siapa_engine.cpp
     src/games/siapa/siapa_engine.h
     src/games/siapa/siapa_history_store.cpp
@@ -187,6 +189,19 @@ if(BUILD_TESTING)
     target_include_directories(QuizEngineTests PRIVATE src)
     target_link_libraries(QuizEngineTests PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME QuizEngineTests COMMAND QuizEngineTests)
+
+    qt_add_executable(QuizQuestionGeneratorTests
+        src/games/quiz/quiz_question_generator.cpp
+        src/games/quiz/quiz_question_generator.h
+        tests/quiz_question_generator_test.cpp
+    )
+    target_include_directories(QuizQuestionGeneratorTests PRIVATE src)
+    target_link_libraries(QuizQuestionGeneratorTests PRIVATE
+        Qt6::Core
+        Qt6::Network
+        Qt6::Test
+    )
+    add_test(NAME QuizQuestionGeneratorTests COMMAND QuizQuestionGeneratorTests)
 
     qt_add_executable(SiapaEngineTests
         src/games/siapa/siapa_engine.cpp

@@ -4,9 +4,9 @@ Native Windows **v0.0.1** berbasis C++20/Qt untuk migrasi JULE STUDIO dengan bas
 
 ## Status implementasi
 
-- **Sudah ada:** executable Qt Widgets dengan penguncian single-instance dan system tray (jendela dapat disembunyikan tanpa menghentikan server), navigasi native, direktori data pengguna, pengaturan non-rahasia dengan schema berversi/atomic save, Labirin lokal dengan riwayat/leaderboard atomik, Voting lokal, Quiz lokal, serta game survival Siapa dengan lobby, round schedule, eliminasi, scoring sesi, riwayat/leaderboard lokal atomik, UI, API lokal, dan chat simulasi. Ketiga game interaktif selain Labirin terhubung ke subset state overlay.
+- **Sudah ada:** executable Qt Widgets dengan penguncian single-instance dan system tray (jendela dapat disembunyikan tanpa menghentikan server), navigasi native, direktori data pengguna, pengaturan non-rahasia dengan schema berversi/atomic save, Labirin lokal dengan riwayat/leaderboard atomik, Voting lokal, Quiz lokal dengan generator soal Gemini opsional, serta game survival Siapa dengan lobby, round schedule, eliminasi, scoring sesi, riwayat/leaderboard lokal atomik, UI, API lokal, dan chat simulasi. Ketiga game interaktif selain Labirin terhubung ke subset state overlay.
 - **Dipertahankan:** 78 file OBS Browser Source di `resources/overlay/`.
-- **Belum ada:** WebSocket, backend/runtime umum, koneksi live TikTok/YouTube, bot/command router umum, autentikasi/cloud, points persisten di layanan cloud, sinkronisasi, audio/TTS runtime, generator soal Gemini, dan game selain Labirin, Voting, Quiz, serta Siapa. Chat game masih simulasi; poin Siapa hanya disimpan lokal dan belum dikirim ke layanan cloud.
+- **Belum ada:** WebSocket, backend/runtime umum, koneksi live TikTok/YouTube, bot/command router umum, autentikasi/cloud, points persisten di layanan cloud, sinkronisasi, audio/TTS runtime, dan game selain Labirin, Voting, Quiz, serta Siapa. Quiz Gemini memerlukan API key dan koneksi internet; chat game masih simulasi, dan poin Siapa hanya disimpan lokal, belum dikirim ke layanan cloud.
 - **Jangan uninstall atau menghapus instalasi lama.** Belum ada migrasi data yang dijalankan.
 
 Rencana dan release gates lengkap ada di [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
@@ -36,7 +36,7 @@ Workflow `.github/workflows/native-windows.yml` menyiapkan Qt 6.8.3 di GitHub Ac
 
 ## Data lokal
 
-Shell native menyiapkan direktori aplikasi melalui `QStandardPaths::AppLocalDataLocation` dan menampilkan lokasinya pada halaman ringkasan. Pengaturan non-rahasia disimpan di `settings.json`; hasil Labirin dan Siapa disimpan atomik di `labirin-history.json` dan `siapa-history.json`. Leaderboard dan statistik pemain Siapa tersedia melalui `/api/siapa/leaderboard` dan `/api/siapa/stats/:username`; data menyimpan agregat lokal terbatas, bukan cloud points. API key Gemini, Deepgram, dan TikTok disimpan melalui Windows Credential Manager, tidak dikembalikan dari API, dan tidak ditulis ke JSON. Endpoint `/api/config` hanya menerima subset konfigurasi yang didukung. Belum ada data sumber yang dimigrasikan.
+Shell native menyiapkan direktori aplikasi melalui `QStandardPaths::AppLocalDataLocation` dan menampilkan lokasinya pada halaman ringkasan. Pengaturan non-rahasia disimpan di `settings.json`; hasil Labirin dan Siapa disimpan atomik di `labirin-history.json` dan `siapa-history.json`, sementara soal Gemini disimpan di `quiz-questions.json`. Leaderboard dan statistik pemain Siapa tersedia melalui `/api/siapa/leaderboard` dan `/api/siapa/stats/:username`; data menyimpan agregat lokal terbatas, bukan cloud points. API key Gemini, Deepgram, dan TikTok disimpan melalui Windows Credential Manager, tidak dikembalikan dari API, dan tidak ditulis ke JSON. Endpoint `/api/config` hanya menerima subset konfigurasi yang didukung. Belum ada data sumber yang dimigrasikan.
 
 ## Overlay OBS
 

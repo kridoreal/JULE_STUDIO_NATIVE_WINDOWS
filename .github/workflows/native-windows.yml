@@ -67,6 +67,11 @@ jobs:
             if (Test-Path quiz-test-output.txt) {
               Get-Content quiz-test-output.txt
             }
+            & build\Release\QuizQuestionGeneratorTests.exe -v2 -o quiz-generator-test-output.txt,txt
+            Write-Host "QuizQuestionGeneratorTests exit code: $LASTEXITCODE"
+            if (Test-Path quiz-generator-test-output.txt) {
+              Get-Content quiz-generator-test-output.txt
+            }
             & build\Release\SiapaEngineTests.exe -v2 -o siapa-test-output.txt,txt
             Write-Host "SiapaEngineTests exit code: $LASTEXITCODE"
             if (Test-Path siapa-test-output.txt) {

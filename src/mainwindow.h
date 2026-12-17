@@ -4,6 +4,7 @@
 #include "games/labirin/labirin_game_engine.h"
 #include "games/labirin/labirin_history_store.h"
 #include "games/quiz/quiz_engine.h"
+#include "games/quiz/quiz_question_generator.h"
 #include "games/siapa/siapa_engine.h"
 #include "games/siapa/siapa_history_store.h"
 #include "games/voting/voting_engine.h"
@@ -73,6 +74,7 @@ private:
     labirin::LabirinGameEngine labirinGame_;
     games::SiapaEngine siapaEngine_;
     games::QuizEngine quizEngine_;
+    games::QuizQuestionGenerator quizQuestionGenerator_;
     games::VotingEngine votingEngine_;
     LocalCompatibilityServer localServer_;
     QListWidget *navigation_ = nullptr;
@@ -107,6 +109,7 @@ private:
     QPlainTextEdit *siapaPreview_ = nullptr;
     QLineEdit *quizChatUser_ = nullptr;
     QLineEdit *quizChatMessage_ = nullptr;
+    QLineEdit *quizTopic_ = nullptr;
     QPlainTextEdit *votingPreview_ = nullptr;
     QPlainTextEdit *quizQuestions_ = nullptr;
     QPlainTextEdit *quizPreview_ = nullptr;
@@ -122,6 +125,7 @@ private:
     QPushButton *quizStartButton_ = nullptr;
     QPushButton *quizStopButton_ = nullptr;
     QPushButton *quizSendChatButton_ = nullptr;
+    QPushButton *quizGenerateButton_ = nullptr;
     QPushButton *votingStartButton_ = nullptr;
     QPushButton *votingStopButton_ = nullptr;
     QPushButton *siapaStartButton_ = nullptr;
