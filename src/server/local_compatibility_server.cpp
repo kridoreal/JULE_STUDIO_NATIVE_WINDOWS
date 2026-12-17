@@ -4102,7 +4102,7 @@ QVariantMap LocalCompatibilityServer::currentOverlayState() const
         state = votingEngine_->publicState();
     } else if (quizEngine_ && quizEngine_->hasVisibleState()) {
         state = quizEngine_->publicState();
-    } else if (ttsEngine_.isActive()) {
+    } else if (ttsEngine_.hasVisibleState()) {
         state = ttsEngine_.overlayState();
     } else {
         state = gameEngine_.publicState();

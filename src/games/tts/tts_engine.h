@@ -51,6 +51,7 @@ public:
         const QString &message);
 
     bool isActive() const;
+    bool hasVisibleState() const;
     QVariantMap publicState() const;
     QVariantMap overlayState() const;
 
@@ -62,6 +63,8 @@ private slots:
 
 private:
     bool beginRound();
+    TtsOperation advanceRound();
+    void completeSession();
     void beginThemeTransition(
         const QString &theme,
         const QStringList &winners,
@@ -84,6 +87,7 @@ private:
     QVariantMap themeTally_;
     int round_ = 0;
     int secondsRemaining_ = 0;
+    bool roundExpired_ = false;
     QVariantList answers_;
     QVariantMap grid_;
     QVariantList leaderboard_;
@@ -92,6 +96,7 @@ private:
     QVariantMap lastWinner_;
     QTimer timer_;
     QTimer phaseTimer_;
+    QTimer completionTimer_;
 };
 
 } // namespace jule::games

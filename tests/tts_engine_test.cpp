@@ -1,5 +1,6 @@
 #include "games/tts/tts_engine.h"
 
+#include <QMetaObject>
 #include <QtTest>
 
 #include <algorithm>
@@ -15,6 +16,8 @@ private slots:
     void collectsAndVotesForThemes();
     void suppliesFiveWordsForEverySupportedTheme();
     void hostCanSelectSupportedTheme();
+    void solvingAllWordsClosesRound();
+    void roundTimeoutRevealsAnswers();
 };
 
 void TtsEngineTest::startsAnswersAndPauses()
@@ -89,7 +92,23 @@ void TtsEngineTest::capsRoundsAtTen()
     const auto limit = engine.nextRound();
     QVERIFY(!limit.success);
     QCOMPARE(limit.reason, QString("tts_round_limit"));
+    const QVariantList answers =
+        engine.publicState().value("answers").toList();
+    for (const QVariant &entry : answers) {
+        QVERIFY(engine.processChatAnswer(
+            "viewer", entry.toMap().value("answer").toString()).correct);
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(
+        engine.publicState().value("status").toString(),
+        QString("completed"),
+        7000);
+    QCOMPARE(engine.publicState().value("status").toString(),
+             QString("completed"));
     QCOMPARE(engine.publicState().value("round").toInt(), 10);
+    QVERIFY(!engine.isActive());
+    QVERIFY(engine.hasVisibleState());
+    QCOMPARE(engine.overlayState().value("type").toString(),
+             QString("tts_complete"));
     QVERIFY(engine.stop().success);
 }
 
@@ -168,6 +187,45 @@ void TtsEngineTest::hostCanSelectSupportedTheme()
     for (const QVariant &votes : tally) {
         QCOMPARE(votes.toInt(), 0);
     }
+    QVERIFY(engine.stop().success);
+}
+
+void TtsEngineTest::solvingAllWordsClosesRound()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.start("makanan indonesia").success);
+    const QVariantList answers =
+        engine.publicState().value("answers").toList();
+    for (const QVariant &entry : answers) {
+        QVERIFY(engine.processChatAnswer(
+            "viewer", entry.toMap().value("answer").toString()).correct);
+    }
+    QCOMPARE(engine.publicState().value("status").toString(),
+             QString("round_transition"));
+    QVERIFY(!engine.overlayState().value("roundExpired").toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(
+        engine.publicState().value("round").toInt(), 2, 7000);
+    QVERIFY(engine.stop().success);
+}
+
+void TtsEngineTest::roundTimeoutRevealsAnswers()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.start("makanan indonesia").success);
+    for (int tick = 0; tick < 299; ++tick) {
+        QVERIFY(QMetaObject::invokeMethod(
+            &engine, "onTick", Qt::DirectConnection));
+    }
+    QCOMPARE(engine.publicState().value("secondsRemaining").toInt(), 1);
+    QVERIFY(QMetaObject::invokeMethod(&engine, "onTick", Qt::DirectConnection));
+    QCOMPARE(engine.publicState().value("status").toString(),
+             QString("round_transition"));
+    const QVariantMap overlay = engine.overlayState();
+    QCOMPARE(overlay.value("roundExpired").toBool(), true);
+    const QVariantList words = overlay.value("words").toList();
+    QVERIFY(std::all_of(words.cbegin(), words.cend(), [](const QVariant &entry) {
+        return entry.toMap().contains("answer");
+    }));
     QVERIFY(engine.stop().success);
 }
 
