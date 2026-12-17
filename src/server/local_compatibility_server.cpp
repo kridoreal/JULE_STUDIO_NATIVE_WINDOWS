@@ -153,7 +153,7 @@ LocalCompatibilityServer::LocalCompatibilityServer(
                 payload.value("platformUserId").toString().trimmed();
             const QString message =
                 payload.value("message").toString();
-            const QVariantMap item = {
+            QVariantMap item = {
                 {"id", payload.value("eventId").isValid()
                      ? payload.value("eventId")
                      : QUuid::createUuid().toString(QUuid::WithoutBraces)},
@@ -174,6 +174,16 @@ LocalCompatibilityServer::LocalCompatibilityServer(
                 {"coinValue", payload.value("coinValue")},
                 {"timestamp", QDateTime::currentMSecsSinceEpoch()}
             };
+            if (type == "chat" && ttsEngine_.isActive()) {
+                const games::TtsAnswerResult answer =
+                    ttsEngine_.processChatAnswer(authorName, message);
+                if (answer.correct) {
+                    item.insert("ttsAnswer", QVariantMap{
+                        {"answer", answer.answer},
+                        {"points", answer.points}
+                    });
+                }
+            }
             chatMessages_.push_back(item);
             if (chatMessages_.size() > kMaximumChatMessages) {
                 chatMessages_.remove(0);
