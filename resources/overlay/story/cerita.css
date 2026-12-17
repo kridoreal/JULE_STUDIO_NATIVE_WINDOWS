@@ -1,0 +1,258 @@
+:root {
+    --bg-hud: rgba(14, 11, 26, 0.84);
+    --bg-card: rgba(26, 20, 48, 0.68);
+    --bg-inner: rgba(18, 14, 32, 0.8);
+    --border-subtle: rgba(255, 255, 255, 0.1);
+    --text-primary: #ffffff;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --accent-pink: #ec4899;
+    --accent-pink-glow: rgba(236, 72, 153, 0.35);
+    --accent-cyan: #06b6d4;
+    --accent-cyan-glow: rgba(6, 182, 212, 0.35);
+    --accent-gold: #fbbf24;
+    --accent-gold-glow: rgba(251, 191, 36, 0.35);
+    --accent-emerald: #10b981;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    width: 100vw;
+    min-height: 100vh;
+    margin: 0;
+    background: transparent !important;
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow-x: hidden;
+}
+
+#app {
+    width: 100%;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.story-container {
+    width: min(900px, 96vw);
+    max-height: 96vh;
+    overflow: auto;
+    padding: 26px 28px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 22px;
+    background: var(--bg-hud);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    box-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.7), 0 0 35px -5px var(--accent-pink-glow);
+}
+
+.story-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    margin-bottom: 22px;
+}
+
+.story-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 30px;
+    font-weight: 800;
+    color: var(--accent-pink);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    text-shadow: 0 0 14px var(--accent-pink-glow);
+}
+
+.story-title::before {
+    content: "📖";
+}
+
+.story-genre {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 8px 14px;
+    border: 1px solid var(--accent-cyan-glow);
+    border-radius: 999px;
+    background: var(--bg-card);
+    color: var(--accent-cyan);
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.story-progress-box {
+    min-width: 150px;
+    padding: 12px 18px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    background: var(--bg-card);
+    text-align: center;
+}
+
+.progress-label {
+    color: var(--text-muted);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+}
+
+.progress-value {
+    margin-top: 4px;
+    color: var(--accent-gold);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 36px;
+    font-weight: 900;
+    text-shadow: 0 0 14px var(--accent-gold-glow);
+}
+
+.story-name-card {
+    margin-top: 18px;
+    padding: 20px;
+    border-left: 5px solid var(--accent-pink);
+    border-radius: 14px;
+    background: var(--bg-card);
+}
+
+.story-name {
+    color: var(--accent-gold);
+    font-size: 38px;
+    font-weight: 800;
+    line-height: 1.3;
+    text-align: center;
+    text-shadow: 0 0 14px var(--accent-gold-glow);
+    overflow-wrap: anywhere;
+}
+
+.story-text-card {
+    max-height: min(62vh, 700px);
+    overflow-y: auto;
+    margin-top: 20px;
+    padding: 24px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    background: var(--bg-inner);
+}
+
+.story-text {
+    color: var(--text-primary);
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    animation: fadeIn 0.3s ease;
+}
+
+.story-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-top: 18px;
+    color: var(--text-secondary);
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.story-status {
+    color: var(--accent-pink);
+}
+
+.story-page {
+    color: var(--text-muted);
+}
+
+.story-progress-bar {
+    width: 100%;
+    height: 12px;
+    margin-top: 20px;
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.story-progress-fill {
+    width: 0%;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent-cyan), var(--accent-emerald));
+    box-shadow: 0 0 14px var(--accent-cyan-glow);
+    transition: width 0.4s ease;
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@media (max-width: 620px) {
+    #app {
+        padding: 12px;
+    }
+
+    .story-container {
+        width: 100%;
+        max-height: calc(100vh - 24px);
+        padding: 18px 16px;
+        border-radius: 16px;
+    }
+
+    .story-header {
+        align-items: flex-start;
+        gap: 12px;
+    }
+
+    .story-title {
+        font-size: 22px;
+    }
+
+    .story-progress-box {
+        min-width: 92px;
+        padding: 8px 10px;
+    }
+
+    .progress-value {
+        font-size: 25px;
+    }
+
+    .story-name-card,
+    .story-text-card {
+        padding: 16px;
+        border-radius: 12px;
+    }
+
+    .story-name {
+        font-size: 25px;
+    }
+
+    .story-text {
+        font-size: 18px;
+        line-height: 1.65;
+    }
+
+    .story-footer {
+        flex-wrap: wrap;
+        font-size: 14px;
+    }
+}

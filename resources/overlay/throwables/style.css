@@ -1,0 +1,411 @@
+/* JULE THROWABLES OVERLAY STYLES */
+.throwables-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 60;
+  font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+}
+
+.throwables-root[hidden] {
+  display: none !important;
+}
+
+.throwables-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.throwables-stage.pos-top {
+  height: 55%;
+  top: 0;
+}
+
+.throwables-stage.pos-bottom {
+  height: 55%;
+  top: 45%;
+}
+
+.throwables-stage.shake-soft {
+  animation: jule-thr-shake-soft 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.throwables-stage.shake-hard {
+  animation: jule-thr-shake-hard 520ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* Player Node Badge */
+.thr-player-card {
+  position: absolute;
+  transform: translate(-50%, -50%) scale(var(--thr-scale, 1));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px 8px 10px;
+  border-radius: 16px;
+  background: rgba(9, 13, 22, 0.86);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  color: #f8fafc;
+  backdrop-filter: blur(8px);
+  max-width: 220px;
+  will-change: transform, opacity;
+  animation: jule-thr-card-in 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.thr-player-card.platform-tiktok {
+  border-color: rgba(37, 244, 238, 0.65);
+  box-shadow: 0 8px 24px rgba(254, 44, 85, 0.25);
+}
+
+.thr-player-card.platform-youtube {
+  border-color: rgba(239, 68, 68, 0.72);
+  box-shadow: 0 8px 24px rgba(239, 68, 68, 0.25);
+}
+
+.thr-player-card.is-target.hit {
+  animation: jule-thr-target-hit 420ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.thr-player-card.leaving {
+  animation: jule-thr-card-out 260ms ease forwards;
+}
+
+.thr-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  object-fit: cover;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 16px;
+  color: #090d16;
+  background: linear-gradient(135deg, #38bdf8, #818cf8);
+}
+
+.thr-player-card.platform-tiktok .thr-avatar {
+  background: linear-gradient(135deg, #fe2c55, #25f4ee);
+  color: #ffffff;
+}
+
+.thr-player-card.platform-youtube .thr-avatar {
+  background: linear-gradient(135deg, #ef4444, #f97316);
+  color: #ffffff;
+}
+
+.thr-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.thr-role-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.thr-plat-tag {
+  font-weight: 800;
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.thr-plat-tag.tiktok {
+  background: rgba(37, 244, 238, 0.16);
+  color: #25f4ee;
+}
+
+.thr-plat-tag.youtube {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.thr-plat-tag.simulasi {
+  background: rgba(168, 85, 247, 0.2);
+  color: #d8b4fe;
+}
+
+.thr-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Portrait 9:16 compact card sizing */
+.throwables-stage.aspect-9-16 .thr-player-card {
+  gap: 8px;
+  padding: 6px 11px 6px 8px;
+  max-width: 190px;
+}
+
+.throwables-stage.aspect-9-16 .thr-avatar {
+  width: 36px;
+  height: 36px;
+  font-size: 14px;
+}
+
+.throwables-stage.aspect-9-16 .thr-name {
+  font-size: 12px;
+}
+
+/* Projectile */
+.thr-projectile {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 78px;
+  height: 78px;
+  margin-left: -39px;
+  margin-top: -39px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 56px;
+  filter: drop-shadow(0 12px 16px rgba(0, 0, 0, 0.5));
+  will-change: transform, opacity;
+  z-index: 5;
+}
+
+.thr-projectile-trail {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  margin-top: -14px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.85) 0%, rgba(56, 189, 248, 0) 72%);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: jule-thr-trail-fade 380ms ease-out forwards;
+}
+
+/* Throw banner label */
+.thr-caption {
+  position: absolute;
+  transform: translate(-50%, -145%) scale(var(--thr-scale, 1));
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #f8fafc;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  z-index: 7;
+  animation: jule-thr-caption 1100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Impact FX Container */
+.thr-impact {
+  position: absolute;
+  transform: translate(-50%, -50%) scale(var(--thr-scale, 1));
+  width: 180px;
+  height: 180px;
+  pointer-events: none;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.thr-impact-ring {
+  position: absolute;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  border: 4px solid #fbbf24;
+  animation: jule-thr-ring 650ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.thr-impact.explosion .thr-impact-ring {
+  border-color: #f97316;
+  background: radial-gradient(circle, rgba(251, 191, 36, 0.75), rgba(239, 68, 68, 0.15) 65%, transparent);
+}
+
+.thr-impact.splat-red .thr-impact-ring {
+  border-color: #ef4444;
+  background: radial-gradient(circle, rgba(239, 68, 68, 0.65), transparent 70%);
+}
+
+.thr-impact.egg-crack .thr-impact-ring {
+  border-color: #facc15;
+  background: radial-gradient(circle, rgba(254, 240, 138, 0.8), rgba(250, 204, 21, 0.25) 60%, transparent);
+}
+
+.thr-impact.cream-stick .thr-impact-ring {
+  border-color: #f472b6;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.9), rgba(244, 114, 182, 0.3) 65%, transparent);
+}
+
+.thr-impact.stink-splat .thr-impact-ring {
+  border-color: #84cc16;
+  background: radial-gradient(circle, rgba(132, 204, 22, 0.6), rgba(101, 163, 13, 0.15) 70%, transparent);
+}
+
+.thr-impact.petal-shower .thr-impact-ring {
+  border-color: #fb7185;
+  background: radial-gradient(circle, rgba(251, 113, 133, 0.55), transparent 70%);
+}
+
+.thr-impact.lightning-bolt .thr-impact-ring {
+  border-color: #38bdf8;
+  background: radial-gradient(circle, rgba(125, 211, 252, 0.85), rgba(59, 130, 246, 0.2) 65%, transparent);
+}
+
+.thr-impact-badge {
+  position: relative;
+  font-size: 60px;
+  z-index: 2;
+  animation: jule-thr-impact-pop 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.thr-lightning-beam {
+  position: absolute;
+  bottom: 50%;
+  left: 50%;
+  width: 14px;
+  height: 60vh;
+  transform: translateX(-50%);
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0) 0%, #e0f2fe 35%, #38bdf8 80%, #ffffff 100%);
+  box-shadow: 0 0 28px #38bdf8, 0 0 56px #7dd3fc;
+  border-radius: 999px;
+  animation: jule-thr-bolt 520ms ease-out forwards;
+}
+
+.thr-particle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  font-size: 20px;
+  will-change: transform, opacity;
+  animation: jule-thr-particle var(--p-dur, 760ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes jule-thr-card-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -40%) scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(var(--thr-scale, 1));
+  }
+}
+
+@keyframes jule-thr-card-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -62%) scale(0.88);
+  }
+}
+
+@keyframes jule-thr-target-hit {
+  0%, 100% { transform: translate(-50%, -50%) scale(var(--thr-scale, 1)); }
+  20% { transform: translate(-54%, -48%) rotate(-6deg) scale(calc(var(--thr-scale, 1) * 1.12)); }
+  45% { transform: translate(-46%, -52%) rotate(6deg) scale(calc(var(--thr-scale, 1) * 1.08)); }
+  75% { transform: translate(-52%, -50%) rotate(-3deg) scale(calc(var(--thr-scale, 1) * 1.03)); }
+}
+
+@keyframes jule-thr-ring {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(4.2);
+    opacity: 0;
+  }
+}
+
+@keyframes jule-thr-impact-pop {
+  0% {
+    transform: scale(0.4) rotate(-15deg);
+    opacity: 0;
+  }
+  28% {
+    transform: scale(1.25) rotate(8deg);
+    opacity: 1;
+  }
+  75% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.85) translateY(-10px);
+    opacity: 0;
+  }
+}
+
+@keyframes jule-thr-particle {
+  0% {
+    transform: translate(-50%, -50%) scale(0.4) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(calc(-50% + var(--px, 40px)), calc(-50% + var(--py, -40px))) scale(1.05) rotate(var(--pr, 120deg));
+    opacity: 0;
+  }
+}
+
+@keyframes jule-thr-bolt {
+  0% { opacity: 0; transform: translateX(-50%) scaleY(0.1); }
+  18% { opacity: 1; transform: translateX(-50%) scaleY(1); }
+  45% { opacity: 0.45; }
+  65% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(-50%) scaleY(1.05); }
+}
+
+@keyframes jule-thr-trail-fade {
+  from { opacity: 0.85; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.2); }
+}
+
+@keyframes jule-thr-caption {
+  0% { opacity: 0; transform: translate(-50%, -120%) scale(0.86); }
+  18% { opacity: 1; transform: translate(-50%, -155%) scale(1); }
+  80% { opacity: 1; transform: translate(-50%, -160%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -185%) scale(0.94); }
+}
+
+@keyframes jule-thr-shake-soft {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  25% { transform: translate3d(-5px, 3px, 0); }
+  50% { transform: translate3d(5px, -3px, 0); }
+  75% { transform: translate3d(-3px, 2px, 0); }
+}
+
+@keyframes jule-thr-shake-hard {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  15% { transform: translate3d(-10px, 6px, 0); }
+  30% { transform: translate3d(10px, -7px, 0); }
+  45% { transform: translate3d(-8px, -4px, 0); }
+  60% { transform: translate3d(7px, 5px, 0); }
+  80% { transform: translate3d(-4px, 2px, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .throwables-stage.shake-soft,
+  .throwables-stage.shake-hard,
+  .thr-player-card.is-target.hit {
+    animation: none !important;
+  }
+}

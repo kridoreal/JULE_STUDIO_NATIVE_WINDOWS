@@ -1,0 +1,7 @@
+The SVG item illustrations in this directory were created for the JULE project.
+They may be used, copied, modified, redistributed, and displayed without
+restriction or attribution.
+
+Platform profile avatars shown by the widget are supplied by TikTok or YouTube
+and remain subject to the respective platform terms and the account holders'
+rights.

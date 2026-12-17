@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="id" data-overlay-shell="true">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>JULE STUDIO 3.2.1 OBS Overlay</title>
+    <meta
+        name="description"
+        content="Interactive live stream bot and overlay system with game leaderboards, live voting, AI storytelling, and multi-platform live chat integration."
+    >
+    <meta
+        property="og:title"
+        content="JULE STUDIO 3.2.1 OBS Overlay"
+    >
+    <meta
+        property="og:description"
+        content="Interactive live stream bot and overlay system with game leaderboards, live voting, AI storytelling, and multi-platform live chat integration."
+    >
+
+    <!-- Google Fonts -->
+    <link
+        rel="preconnect"
+        href="https://fonts.googleapis.com"
+    >
+
+    <link
+        rel="preconnect"
+        href="https://fonts.gstatic.com"
+        crossorigin
+    >
+
+    <link
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@600;700;800&display=swap"
+        rel="stylesheet"
+    >
+
+    <!-- CSS modul aktif dimuat oleh router. -->
+    <link
+        id="page-style"
+        rel="stylesheet"
+        href=""
+    >
+    <link
+        rel="stylesheet"
+        href="/overlay/interaction-war/widget.css"
+    >
+    <link
+        rel="stylesheet"
+        href="/overlay/throwables/style.css"
+    >
+    <link
+        rel="stylesheet"
+        href="/overlay/speech-captions.css"
+    >
+    <link
+        rel="stylesheet"
+        href="/overlay/chat/chat.css"
+    >
+    <link
+        rel="stylesheet"
+        href="/overlay/mediashare/style.css"
+    >
+    <link
+        rel="stylesheet"
+        href="/overlay/shell.css"
+    >
+
+</head>
+
+<body>
+
+    <!-- Root -->
+    <div id="app"></div>
+    <div id="root" aria-label="Streamer HUD"></div>
+    <div id="chat-root" aria-label="Live chat overlay">
+        <div id="chat-container"></div>
+    </div>
+    <div id="media-share-overlay" hidden>
+        <main id="ms-root" class="ms-root ms-hidden" data-aspect="16:9" data-orientation="landscape" aria-live="polite">
+            <section id="ms-card" class="ms-card">
+                <header class="ms-header">
+                    <div class="ms-sender">
+                        <span id="ms-platform-badge" class="ms-platform ms-platform-tiktok">TIKTOK</span>
+                        <span id="ms-sender-name" class="ms-sender-name">@viewer</span>
+                    </div>
+                    <div class="ms-status-wrap">
+                        <span id="ms-status-label" class="ms-status-label">Media Starting</span>
+                        <span id="ms-timer" class="ms-timer">00:00 / 00:00</span>
+                    </div>
+                </header>
+                <div id="ms-stage" class="ms-stage">
+                    <div id="ms-player-mount" class="ms-player-mount"></div>
+                    <div id="ms-audio-visual" class="ms-audio-visual" hidden>
+                        <div class="ms-audio-art">
+                            <img id="ms-audio-thumb" class="ms-audio-thumb" alt="" hidden>
+                            <div id="ms-audio-fallback" class="ms-audio-fallback">AUDIO</div>
+                        </div>
+                        <div class="ms-eq" aria-hidden="true">
+                            <span></span><span></span><span></span><span></span><span></span><span></span>
+                        </div>
+                    </div>
+                    <div id="ms-paused-curtain" class="ms-paused-curtain" hidden>
+                        <span>MEDIA PAUSED</span>
+                    </div>
+                    <div id="ms-notice-curtain" class="ms-notice-curtain" hidden>
+                        <span id="ms-notice-title" class="ms-notice-title">Media Finished</span>
+                        <span id="ms-notice-sub" class="ms-notice-sub"></span>
+                    </div>
+                </div>
+                <footer class="ms-footer">
+                    <div class="ms-meta">
+                        <h1 id="ms-media-title" class="ms-media-title">Menunggu Media...</h1>
+                        <p id="ms-viewer-message" class="ms-viewer-message" hidden></p>
+                    </div>
+                    <div class="ms-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                        <div id="ms-progress-fill" class="ms-progress-fill"></div>
+                    </div>
+                    <div id="ms-next-row" class="ms-next-row" hidden>
+                        <span class="ms-next-label">Selanjutnya:</span>
+                        <span id="ms-next-title" class="ms-next-title"></span>
+                    </div>
+                </footer>
+            </section>
+        </main>
+    </div>
+    <div id="interaction-war-widget" hidden aria-live="polite">
+        <div id="flight-layer" aria-hidden="true"></div>
+    </div>
+    <div id="throwables-widget" class="throwables-root" hidden aria-live="polite">
+        <div id="throwables-stage" class="throwables-stage" aria-hidden="true"></div>
+    </div>
+    <div id="speech-caption-widget" hidden aria-live="polite" aria-atomic="true">
+        <div id="speech-caption-lines"></div>
+    </div>
+
+    <!-- React Icons Client Library & Overlay Router -->
+    <script src="/assets/react-icons.js"></script>
+    <script src="/overlay/interaction-war/effects.js"></script>
+    <script src="/overlay/interaction-war/animation.js"></script>
+    <script src="/overlay/interaction-war/widget.js"></script>
+    <script src="/overlay/throwables/audio.js"></script>
+    <script src="/overlay/throwables/engine.js"></script>
+    <script src="/overlay/throwables/widget.js"></script>
+    <script src="/overlay/core/events.js"></script>
+    <script src="/overlay/speech-captions.js"></script>
+    <script src="/overlay/core/moduleRegistry.js"></script>
+    <script src="/overlay/core/moduleRouter.js"></script>
+    <script src="/overlay/core/stateClient.js"></script>
+    <script src="/overlay/core/layerManager.js"></script>
+    <script src="/overlay/core/configClient.js"></script>
+    <script>window.JuleOverlayManaged = true;</script>
+    <script src="/overlay/chat/chat.js"></script>
+    <script src="/overlay/mediashare/app.js"></script>
+    <script src="/overlay/script.js"></script>
+    <script src="/overlay/core/appLoader.js"></script>
+
+</body>
+
+</html>

@@ -1,0 +1,38 @@
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+body { font-family: "Segoe UI Emoji", "Apple Color Emoji", sans-serif; }
+.arena { position: relative; width: 100vw; height: 100vh; overflow: hidden; isolation: isolate; }
+.flight-layer { position: absolute; inset: 0; pointer-events: none; }
+.flight {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: block;
+  font-size: clamp(72px, 12vw, 180px);
+  line-height: 1;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, .45));
+  transform-origin: center;
+  animation: pop-float var(--duration, 3000ms) cubic-bezier(.2, .7, .25, 1) forwards;
+}
+.flight.bom, .flight.petir { animation-name: pop-burst; }
+.flight.bunga, .flight.love, .flight.mahkota { animation-name: gift-float; }
+.compact .flight { font-size: clamp(54px, 9vw, 120px); }
+
+@keyframes pop-float {
+  0% { opacity: 0; transform: translate(-50%, -40%) scale(.25) rotate(-25deg); }
+  12% { opacity: 1; transform: translate(-50%, -50%) scale(1.15) rotate(8deg); }
+  35% { transform: translate(-50%, -55%) scale(1) rotate(-6deg); }
+  100% { opacity: 0; transform: translate(-50%, -115%) scale(.7) rotate(25deg); }
+}
+@keyframes pop-burst {
+  0% { opacity: 0; transform: translate(-50%, -40%) scale(.2) rotate(-20deg); }
+  14% { opacity: 1; transform: translate(-50%, -50%) scale(1.35) rotate(10deg); }
+  26% { transform: translate(-50%, -50%) scale(.95) rotate(-8deg); }
+  100% { opacity: 0; transform: translate(-50%, -70%) scale(1.8) rotate(35deg); }
+}
+@keyframes gift-float {
+  0% { opacity: 0; transform: translate(-50%, -35%) scale(.3) rotate(-18deg); }
+  14% { opacity: 1; transform: translate(-50%, -50%) scale(1.1) rotate(8deg); }
+  55% { opacity: 1; transform: translate(-50%, -65%) scale(1) rotate(-5deg); }
+  100% { opacity: 0; transform: translate(-50%, -120%) scale(.65) rotate(20deg); }
+}

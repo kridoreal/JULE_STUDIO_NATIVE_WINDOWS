@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <defs><radialGradient id="bomb" cx=".32" cy=".25"><stop stop-color="#66708d"/><stop offset=".55" stop-color="#252e49"/><stop offset="1" stop-color="#0e1426"/></radialGradient><linearGradient id="fuse"><stop stop-color="#fff08c"/><stop offset="1" stop-color="#ff793f"/></linearGradient></defs>
+  <path d="m58 22 10-11 10 5 1 11" fill="none" stroke="#d8e5ff" stroke-linecap="round" stroke-width="7"/>
+  <path d="M76 10c3-7 12-4 10 2m-5-8 5-3" fill="none" stroke="url(#fuse)" stroke-linecap="round" stroke-width="4"/>
+  <circle cx="47" cy="55" r="32" fill="url(#bomb)" stroke="#d7e3ff" stroke-width="3"/>
+  <ellipse cx="36" cy="42" rx="8" ry="13" fill="#b9c9e8" opacity=".25" transform="rotate(30 36 42)"/>
+  <path d="M18 22 9 14m70 8 8-8M10 55H2m84 0h8M23 84l-6 7m55-7 7 7" stroke="#ffd66e" stroke-linecap="round" stroke-width="4"/>
+  <path d="m48 34 4 12 12 1-10 7 3 12-9-8-10 8 4-12-10-7 12-1Z" fill="#ffb94e" opacity=".85"/>
+</svg>

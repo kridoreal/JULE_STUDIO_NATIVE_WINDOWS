@@ -1,0 +1,394 @@
+:root {
+  --bg-card: rgba(11, 15, 25, 0.92);
+  --border-card: rgba(148, 163, 184, 0.22);
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-tiktok: #fe2c55;
+  --accent-youtube: #ff3b30;
+  --accent-emerald: #10b981;
+  --accent-amber: #f59e0b;
+  --accent-rose: #f43f5e;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  overflow: hidden;
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  color: var(--text-main);
+}
+
+body.ms-engine-audio-only #ms-root {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ms-root {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(12px, 2.4vmin, 28px);
+  transition: opacity 0.28s ease, transform 0.28s ease;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.ms-root.ms-hidden {
+  opacity: 0;
+  transform: translateY(14px) scale(0.98);
+  pointer-events: none;
+}
+
+.ms-card {
+  width: min(640px, 90%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(14px);
+}
+
+/* Keep portrait media compact so it does not cover most of the gameplay. */
+.ms-root[data-aspect="9:16"] {
+  align-items: center;
+  padding-top: clamp(12px, 2vmin, 24px);
+}
+
+.ms-root[data-aspect="9:16"] .ms-card {
+  width: min(500px, 90%);
+}
+
+.ms-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(15, 23, 42, 0.85);
+}
+
+.ms-sender {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-platform {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 6px;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.ms-platform-tiktok {
+  background: rgba(254, 44, 85, 0.18);
+  color: #fda4af;
+  border: 1px solid rgba(254, 44, 85, 0.45);
+}
+
+.ms-platform-youtube {
+  background: rgba(255, 59, 48, 0.18);
+  color: #fca5a5;
+  border: 1px solid rgba(255, 59, 48, 0.45);
+}
+
+.ms-platform-simulasi {
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+
+.ms-sender-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ms-status-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.ms-status-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+}
+
+.ms-status-label[data-status="playing"] {
+  color: var(--accent-emerald);
+}
+
+.ms-status-label[data-status="paused"] {
+  color: var(--accent-amber);
+}
+
+.ms-status-label[data-status="error"] {
+  color: var(--accent-rose);
+}
+
+.ms-timer {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+  background: rgba(2, 6, 23, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+
+.ms-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #020617;
+  overflow: hidden;
+  flex: 0 1 auto;
+}
+
+/* Keep the player frame aligned with the media ratio on every OBS canvas. */
+.ms-root[data-orientation="portrait"] .ms-card {
+  width: min(420px, 90%);
+}
+
+.ms-root[data-orientation="portrait"] .ms-stage {
+  aspect-ratio: 9 / 16;
+  width: min(100%, calc(50vmin * 9 / 16));
+  margin: 0 auto;
+}
+
+.ms-player-mount,
+.ms-player-mount iframe,
+.ms-player-mount video {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  object-fit: contain;
+  background: #020617;
+}
+
+.ms-player-mount iframe {
+  background: transparent;
+}
+
+.ms-audio-visual {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background: radial-gradient(circle at top, rgba(56, 189, 248, 0.2), rgba(2, 6, 23, 0.96));
+}
+
+.ms-audio-visual[hidden] {
+  display: none;
+}
+
+.ms-audio-art {
+  width: 96px;
+  height: 96px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ms-audio-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ms-audio-fallback {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.1em;
+}
+
+.ms-eq {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 36px;
+}
+
+.ms-eq span {
+  width: 6px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--accent);
+  animation: msEqBar 0.9s ease-in-out infinite alternate;
+}
+
+.ms-eq span:nth-child(2) { animation-delay: 0.15s; }
+.ms-eq span:nth-child(3) { animation-delay: 0.3s; }
+.ms-eq span:nth-child(4) { animation-delay: 0.45s; }
+.ms-eq span:nth-child(5) { animation-delay: 0.2s; }
+.ms-eq span:nth-child(6) { animation-delay: 0.35s; }
+
+@keyframes msEqBar {
+  from { height: 8px; opacity: 0.55; }
+  to { height: 34px; opacity: 1; }
+}
+
+.ms-paused-curtain,
+.ms-notice-curtain {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(4px);
+  z-index: 4;
+  text-align: center;
+  padding: 20px;
+}
+
+.ms-paused-curtain[hidden],
+.ms-notice-curtain[hidden] {
+  display: none;
+}
+
+.ms-paused-curtain span {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--accent-amber);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  background: rgba(15, 23, 42, 0.9);
+  padding: 8px 16px;
+  border-radius: 8px;
+}
+
+.ms-notice-title {
+  font-size: 18px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.ms-notice-sub {
+  font-size: 13px;
+  color: var(--text-muted);
+  max-width: 90%;
+}
+
+.ms-footer {
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ms-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ms-media-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ms-viewer-message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.ms-viewer-message[hidden] {
+  display: none;
+}
+
+.ms-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  overflow: hidden;
+}
+
+.ms-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #25f4ee, #38bdf8);
+  transition: width 0.25s linear;
+}
+
+.ms-next-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.ms-next-row[hidden] {
+  display: none;
+}
+
+.ms-next-label {
+  font-weight: 700;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.ms-next-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #cbd5e1;
+}

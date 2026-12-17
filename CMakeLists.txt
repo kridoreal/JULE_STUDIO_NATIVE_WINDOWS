@@ -1,0 +1,158 @@
+cmake_minimum_required(VERSION 3.21)
+
+project(JuleStudioNative VERSION 3.2.2 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(Qt6 6.6 REQUIRED COMPONENTS Network Widgets)
+
+qt_standard_project_setup()
+
+if(MSVC)
+    add_compile_options(/W4 /permissive- /utf-8)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+qt_add_executable(JuleStudioNative WIN32
+    src/app_paths.cpp
+    src/app_paths.h
+    src/credential_store.cpp
+    src/credential_store.h
+    src/main.cpp
+    src/mainwindow.cpp
+    src/mainwindow.h
+    src/games/labirin/maze_generator.cpp
+    src/games/labirin/maze_generator.h
+    src/games/labirin/labirin_game_engine.cpp
+    src/games/labirin/labirin_game_engine.h
+    src/games/labirin/labirin_history_store.cpp
+    src/games/labirin/labirin_history_store.h
+    src/games/labirin/player_manager.cpp
+    src/games/labirin/player_manager.h
+    src/server/local_compatibility_server.cpp
+    src/server/local_compatibility_server.h
+    src/settings_store.cpp
+    src/settings_store.h
+)
+
+target_include_directories(JuleStudioNative PRIVATE src)
+target_link_libraries(JuleStudioNative PRIVATE Qt6::Network Qt6::Widgets)
+if(WIN32)
+    target_link_libraries(JuleStudioNative PRIVATE Advapi32)
+endif()
+target_compile_definitions(JuleStudioNative PRIVATE
+    JULE_APP_VERSION=\"${PROJECT_VERSION}\"
+)
+
+add_custom_command(TARGET JuleStudioNative POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/overlay"
+        "$<TARGET_FILE_DIR:JuleStudioNative>/resources/overlay"
+    VERBATIM
+)
+
+install(TARGETS JuleStudioNative
+    RUNTIME DESTINATION .
+)
+install(DIRECTORY resources/overlay
+    DESTINATION resources
+)
+
+include(CTest)
+if(BUILD_TESTING)
+    find_package(Qt6 6.6 REQUIRED COMPONENTS Test)
+
+    qt_add_executable(SettingsStoreTests
+        src/settings_store.cpp
+        src/settings_store.h
+        tests/settings_store_test.cpp
+    )
+    target_include_directories(SettingsStoreTests PRIVATE src)
+    target_link_libraries(SettingsStoreTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME SettingsStoreTests COMMAND SettingsStoreTests)
+
+    qt_add_executable(CredentialStoreTests
+        src/credential_store.cpp
+        src/credential_store.h
+        tests/credential_store_test.cpp
+    )
+    target_include_directories(CredentialStoreTests PRIVATE src)
+    target_link_libraries(CredentialStoreTests PRIVATE Qt6::Core Qt6::Test)
+    if(WIN32)
+        target_link_libraries(CredentialStoreTests PRIVATE Advapi32)
+    endif()
+    add_test(NAME CredentialStoreTests COMMAND CredentialStoreTests)
+
+    qt_add_executable(MazeGeneratorTests
+        src/games/labirin/maze_generator.cpp
+        src/games/labirin/maze_generator.h
+        tests/maze_generator_test.cpp
+    )
+    target_include_directories(MazeGeneratorTests PRIVATE src)
+    target_link_libraries(MazeGeneratorTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME MazeGeneratorTests COMMAND MazeGeneratorTests)
+
+    qt_add_executable(LabirinPlayerTests
+        src/games/labirin/maze_generator.cpp
+        src/games/labirin/maze_generator.h
+        src/games/labirin/player_manager.cpp
+        src/games/labirin/player_manager.h
+        tests/labirin_player_test.cpp
+    )
+    target_include_directories(LabirinPlayerTests PRIVATE src)
+    target_link_libraries(LabirinPlayerTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME LabirinPlayerTests COMMAND LabirinPlayerTests)
+
+    qt_add_executable(LabirinGameEngineTests
+        src/games/labirin/labirin_game_engine.cpp
+        src/games/labirin/labirin_game_engine.h
+        src/games/labirin/maze_generator.cpp
+        src/games/labirin/maze_generator.h
+        src/games/labirin/player_manager.cpp
+        src/games/labirin/player_manager.h
+        tests/labirin_game_engine_test.cpp
+    )
+    target_include_directories(LabirinGameEngineTests PRIVATE src)
+    target_link_libraries(LabirinGameEngineTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME LabirinGameEngineTests COMMAND LabirinGameEngineTests)
+
+    qt_add_executable(LabirinHistoryStoreTests
+        src/games/labirin/labirin_history_store.cpp
+        src/games/labirin/labirin_history_store.h
+        tests/labirin_history_store_test.cpp
+    )
+    target_include_directories(LabirinHistoryStoreTests PRIVATE src)
+    target_link_libraries(LabirinHistoryStoreTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME LabirinHistoryStoreTests COMMAND LabirinHistoryStoreTests)
+
+    qt_add_executable(LocalCompatibilityServerTests
+        src/credential_store.cpp
+        src/credential_store.h
+        src/games/labirin/labirin_game_engine.cpp
+        src/games/labirin/labirin_game_engine.h
+        src/games/labirin/labirin_history_store.cpp
+        src/games/labirin/labirin_history_store.h
+        src/games/labirin/maze_generator.cpp
+        src/games/labirin/maze_generator.h
+        src/games/labirin/player_manager.cpp
+        src/games/labirin/player_manager.h
+        src/server/local_compatibility_server.cpp
+        src/server/local_compatibility_server.h
+        src/settings_store.cpp
+        src/settings_store.h
+        tests/local_compatibility_server_test.cpp
+    )
+    target_include_directories(LocalCompatibilityServerTests PRIVATE src)
+    target_link_libraries(LocalCompatibilityServerTests PRIVATE
+        Qt6::Core
+        Qt6::Network
+        Qt6::Test
+    )
+    if(WIN32)
+        target_link_libraries(LocalCompatibilityServerTests PRIVATE Advapi32)
+    endif()
+    add_test(NAME LocalCompatibilityServerTests COMMAND LocalCompatibilityServerTests)
+endif()

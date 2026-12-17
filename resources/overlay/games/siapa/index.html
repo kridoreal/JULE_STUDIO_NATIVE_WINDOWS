@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no">
+    <title>SIAPA — OBS Survival Arena Overlay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Chakra+Petch:ital,wght@0,400;0,600;0,700;1,700&family=Rajdhani:wght@500;600;700;800&family=Teko:wght@600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css?v=2.5">
+</head>
+<body>
+    <div id="arena-container" class="arena-root">
+        <!-- Canvas Background FX (Particles, Shockwaves, Confetti) -->
+        <canvas id="fx-canvas" width="800" height="1000"></canvas>
+
+        <!-- Red Flash Strobe on Elimination -->
+        <div id="elimination-strobe" class="strobe-layer hidden"></div>
+
+        <!-- Ambient Glow Backdrops -->
+        <div class="ambient-glow cyan-glow"></div>
+        <div class="ambient-glow purple-glow"></div>
+        <div id="danger-glow" class="ambient-glow red-glow hidden"></div>
+
+        <!-- ARENA FRAME (800x1000) -->
+        <div class="arena-frame">
+            <!-- HEADER TOP: ARENA BRAND & ROUND PROGRESS -->
+            <header class="arena-header">
+                <div class="brand-bar">
+                    <div class="brand-icon"><react-icon name="FaBolt"></react-icon></div>
+                    <div class="brand-text">
+                        <span class="brand-main">SIAPA</span>
+                        <span class="brand-sub">SURVIVAL ARENA</span>
+                    </div>
+                    <div id="arena-badge" class="arena-badge badge-standby">SIAP</div>
+                </div>
+
+                <!-- Round Progress Indicator -->
+                <div class="round-tracker" id="round-tracker">
+                    <div class="round-label-row">
+                        <span id="round-label-text" class="round-label">SIAP DIMULAI</span>
+                        <span id="alive-badge-header" class="alive-count-badge"><react-icon name="FaUsers"></react-icon> <b id="header-alive-val">0</b> BERTAHAN</span>
+                    </div>
+                    <div class="round-dots" id="round-dots">
+                        <!-- Dynamic round dots: ● ● ● ○ ○ -->
+                    </div>
+                </div>
+            </header>
+
+            <!-- ========================================================= -->
+            <!-- 1. VIEW IDLE / STANDBY -->
+            <!-- ========================================================= -->
+            <section id="view-idle" class="view-panel active">
+                <div class="idle-card glass-panel">
+                    <div class="idle-glitch-title" data-text="SIAPA BERTAHAN?">SIAPA BERTAHAN?</div>
+                    <p class="idle-subtitle">BERTAHAN HIDUP DI ARENA LIVECHAT</p>
+                    
+                    <div class="cta-box">
+                        <div class="cta-pulse-ring"></div>
+                        <span class="cta-command">!siapa</span>
+                        <span class="cta-sub">STREAMER KETIK PERINTAH INI UNTUK MEMULAI</span>
+                    </div>
+
+                    <!-- Mini Leaderboard Preview -->
+                    <div class="leaderboard-preview-box">
+                        <div class="box-title"><react-icon name="FaTrophy" color="#fbbf24"></react-icon> 5 PEMAIN TERATAS</div>
+                        <div id="idle-leaderboard-list" class="mini-leaderboard-list">
+                            <div class="leader-row placeholder">Memuat klasemen...</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================================= -->
+            <!-- 2. VIEW LOBBY (Pendaftaran Peserta) -->
+            <!-- ========================================================= -->
+            <section id="view-lobby" class="view-panel hidden">
+                <div class="lobby-card glass-panel">
+                    <div class="lobby-status-tag">PENDAFTARAN DIBUKA</div>
+                    <h1 class="lobby-hero-title">SIAPA YANG AKAN BERTAHAN?</h1>
+                    
+                    <div class="join-cta-banner">
+                        <div class="cta-cmd-badge">!join</div>
+                        <div class="cta-info">
+                            <div class="info-bold">GABUNG SEKARANG!</div>
+                            <div class="info-desc">Ketik <b>!join</b> di livechat untuk masuk arena.</div>
+                        </div>
+                    </div>
+
+                    <!-- Giant Countdown Timer -->
+                    <div class="countdown-radial-wrapper">
+                        <svg class="radial-svg" viewBox="0 0 200 200">
+                            <circle class="radial-bg" cx="100" cy="100" r="88"></circle>
+                            <circle id="radial-progress-bar" class="radial-fg" cx="100" cy="100" r="88"></circle>
+                        </svg>
+                        <div class="radial-center-text">
+                            <span id="lobby-countdown-number" class="radial-seconds">60</span>
+                            <span class="radial-unit">DETIK</span>
+                        </div>
+                    </div>
+
+                    <!-- Capacity & Progress Bar -->
+                    <div class="player-capacity-box">
+                        <div class="cap-labels">
+                            <span class="cap-title">PESERTA TERDAFTAR</span>
+                            <span id="lobby-players-count" class="cap-numbers">0 / 1000</span>
+                        </div>
+                        <div class="progress-track">
+                            <div id="lobby-progress-fill" class="progress-fill" style="width: 0%;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Live Ticker of Recent Joined Players -->
+                    <div class="recent-joined-container">
+                        <div class="recent-header">BARU BERGABUNG:</div>
+                        <div id="recent-joined-list" class="joined-tags-list">
+                            <!-- Injected dynamically -->
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================================= -->
+            <!-- 3. VIEW PREPARING (Persiapan 30 detik sebelum ronde) -->
+            <!-- ========================================================= -->
+            <section id="view-preparing" class="view-panel hidden">
+                <div class="preparing-card glass-panel gold-border">
+                    <div class="preparing-icon"><react-icon name="FaClipboardList" size="44px" color="#fbbf24"></react-icon></div>
+                    <div class="preparing-badge">RONDE <span id="preparing-round-num">1</span> AKAN DIMULAI</div>
+                    <h2 id="preparing-challenge-title" class="preparing-headline">ZONA KIRI ATAU KANAN</h2>
+                    <p id="preparing-challenge-desc" class="preparing-desc">Ketik !kiri atau !kanan di chat!</p>
+                    
+                    <!-- Giant Countdown Timer -->
+                    <div class="countdown-radial-wrapper preparing-radial">
+                        <svg class="radial-svg" viewBox="0 0 200 200">
+                            <circle class="radial-bg" cx="100" cy="100" r="88"></circle>
+                            <circle id="preparing-radial-progress" class="radial-fg preparing-fg" cx="100" cy="100" r="88"></circle>
+                        </svg>
+                        <div class="radial-center-text">
+                            <span id="preparing-countdown-number" class="radial-seconds">30</span>
+                            <span class="radial-unit">DETIK</span>
+                        </div>
+                    </div>
+
+                    <div class="preparing-alert">
+                        <span class="alert-icon"><react-icon name="FaExclamationTriangle" color="#ef4444"></react-icon></span>
+                        <span class="alert-text">FASE PERSIAPAN — pilihan belum dibuka. Tunggu sampai overlay menampilkan RONDE AKTIF.</span>
+                    </div>
+
+                    <div class="preparing-survivors">
+                        <div class="survivors-label">PEMAIN YANG SIAP BERTARUNG: <span id="preparing-alive-count">0</span></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================================= -->
+            <!-- 4. VIEW ACTIVE ROUND (Gameplay & Challenge) -->
+            <!-- ========================================================= -->
+            <section id="view-round" class="view-panel hidden">
+                <div class="round-card glass-panel">
+                    
+                    <!-- Survivors Progress Meter -->
+                    <div class="survivor-meter">
+                        <div class="meter-head">
+                            <span class="meter-title">PEMAIN BERTAHAN</span>
+                            <span id="round-alive-ratio" class="meter-ratio">347 / 500 (69%)</span>
+                        </div>
+                        <div class="progress-track heavy-track">
+                            <div id="round-alive-fill" class="progress-fill survivor-fill" style="width: 100%;"></div>
+                        </div>
+                        <div class="round-target-summary">
+                            Target ronde: <strong id="round-target-survivors">—</strong> bertahan,
+                            <strong id="round-target-eliminated">—</strong> tereliminasi.
+                        </div>
+                    </div>
+
+                    <!-- Challenge Title & Prompt -->
+                    <div class="challenge-box">
+                        <div id="challenge-badge" class="challenge-type-badge">PILIH SISI</div>
+                        <h2 id="challenge-title" class="challenge-headline">ZONA KIRI ATAU KANAN</h2>
+                        <p id="challenge-desc" class="challenge-description">Ketik !kiri atau !kanan di chat! Zona bahaya akan tereliminasi!</p>
+                        
+                        <div class="challenge-action-card">
+                            <div class="action-pulse-icon"><react-icon name="FaBolt" color="#fbbf24"></react-icon></div>
+                            <div id="challenge-prompt" class="action-prompt-text">PILIH: !kiri ATAU !kanan</div>
+                        </div>
+                        <div id="round-choice-zones" class="choice-zones hidden" aria-live="polite"></div>
+                    </div>
+
+                    <!-- Dynamic Countdown Bar -->
+                    <div class="round-timer-box">
+                        <div class="timer-label-row">
+                            <span>SISA WAKTU RONDE</span>
+                            <span id="challenge-timer-val" class="timer-seconds">30s</span>
+                        </div>
+                        <div class="timer-bar-track">
+                            <div id="challenge-timer-fill" class="timer-bar-fill" style="width: 100%;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Recent Activity Ticker in Arena -->
+                    <div class="arena-ticker-box">
+                        <div class="ticker-label">AKTIVITAS ARENA:</div>
+                        <div id="round-activity-feed" class="activity-feed">
+                            <div class="feed-item pulse">Zona tempur aktif. Memindai input pemain...</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================================= -->
+            <!-- 4. VIEW ELIMINATING (Transisi Eliminasi Dramatis) -->
+            <!-- ========================================================= -->
+            <section id="view-eliminating" class="view-panel hidden">
+                <div class="eliminating-card glass-panel danger-border">
+                    <div class="skull-hazard-icon"><react-icon name="FaSkull" size="52px" color="#ef4444"></react-icon></div>
+                    <h2 class="danger-title">HASIL RONDE</h2>
+                    <div id="eliminating-result-detail" class="elim-result-banner">
+                        MEMINDAI HASIL TANTANGAN...
+                    </div>
+
+                    <div class="elimination-stat-row">
+                        <div class="stat-box red-box">
+                            <span class="stat-label">GUGUR</span>
+                            <span id="elim-count-val" class="stat-value">153</span>
+                        </div>
+                        <div class="stat-box green-box">
+                            <span class="stat-label">LOLOS</span>
+                            <span id="survivor-count-val" class="stat-value">347</span>
+                        </div>
+                    </div>
+
+                    <!-- List of Victims with Rankings -->
+                    <div class="victims-container">
+                        <div class="victims-title">CONTOH PEMAIN YANG GUGUR:</div>
+                        <div id="result-choice-zones" class="choice-zones choice-zones-result hidden" aria-live="polite"></div>
+                        <div id="victims-list" class="victims-list">
+                            <!-- Injected: @user Rank #347 -->
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================================= -->
+            <!-- 5. VIEW FINAL (Final 10 & Final Duel 1 vs 1) -->
+            <!-- ========================================================= -->
+            <section id="view-final" class="view-panel hidden">
+                <div class="final-card glass-panel final-border">
+                    <div id="final-mode-badge" class="final-badge"><react-icon name="FaFire" color="#f97316"></react-icon> FINAL 10 <react-icon name="FaFire" color="#f97316"></react-icon></div>
+
+                    <div class="final-round-timer">
+                        <div class="timer-label-row">
+                            <span id="final-round-timer-label">SISA WAKTU RONDE</span>
+                            <span id="final-round-timer-val" class="timer-seconds">30s</span>
+                        </div>
+                        <div class="timer-bar-track">
+                            <div id="final-round-timer-fill" class="timer-bar-fill" style="width: 100%;"></div>
+                        </div>
+                    </div>
+                    <div class="round-target-summary">
+                        Target ronde: <strong id="final-target-survivors">—</strong> bertahan,
+                        <strong id="final-target-eliminated">—</strong> tereliminasi.
+                    </div>
+                    
+                    <div id="final-duel-box" class="final-duel-arena hidden">
+                        <h2 id="final-duel-challenge-title" class="final-subhead">DUEL FINAL</h2>
+                        <p id="final-duel-challenge-desc" class="final-desc">Pilih angka aman sebelum waktu habis.</p>
+                        <div class="duel-player p1-box">
+                            <div class="fighter-tag">PEMAIN 1</div>
+                            <div id="duel-p1-name" class="fighter-name">PLAYER A</div>
+                            <div id="duel-p1-points" class="fighter-pts">+350 POIN</div>
+                        </div>
+
+                        <div class="vs-divider">
+                            <div class="vs-text">VS</div>
+                            <div class="vs-lightning"><react-icon name="FaBolt" color="#fbbf24"></react-icon></div>
+                        </div>
+
+                        <div class="duel-player p2-box">
+                            <div class="fighter-tag">PEMAIN 2</div>
+                            <div id="duel-p2-name" class="fighter-name">PLAYER B</div>
+                            <div id="duel-p2-points" class="fighter-pts">+350 POIN</div>
+                        </div>
+                        <div id="final-duel-prompt" class="final-duel-prompt">Ketik !pilih 1 sampai !pilih 4 sesuai warna zona.</div>
+                        <div id="final-duel-choice-zones" class="choice-zones hidden" aria-live="polite"></div>
+                    </div>
+
+                    <div id="final-general-box" class="final-general-arena">
+                        <h2 id="final-challenge-title" class="final-subhead">ARENA PUNCAK MEMANAS!</h2>
+                        <p id="final-challenge-desc" class="final-desc">Ikuti instruksi ronde ini agar memiliki peluang lolos.</p>
+                        <div id="final-challenge-prompt" class="final-duel-prompt">Ikuti instruksi di layar.</div>
+                        <div id="final-choice-zones" class="choice-zones hidden" aria-live="polite"></div>
+                        <div class="final-counter-badge">
+                            TERSISA <span id="final-alive-num">10</span> PEMAIN
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================================= -->
+            <!-- 6. VIEW COOLDOWN (Transisi 30 detik antar ronde) -->
+            <!-- ========================================================= -->
+            <section id="view-cooldown" class="view-panel hidden">
+                <div class="cooldown-card glass-panel cyan-border">
+                    <div class="cooldown-icon"><react-icon name="FaHourglassHalf" size="44px" color="#06b6d4"></react-icon></div>
+                    <div class="cooldown-badge">JEDA SEBELUM RONDE BERIKUTNYA</div>
+                    <h2 class="cooldown-headline" id="cooldown-next-round">RONDE <span id="cooldown-round-num">2</span> SEGERA DIMULAI</h2>
+                    
+                    <!-- Giant Countdown Timer -->
+                    <div class="countdown-radial-wrapper cooldown-radial">
+                        <svg class="radial-svg" viewBox="0 0 200 200">
+                            <circle class="radial-bg" cx="100" cy="100" r="88"></circle>
+                            <circle id="cooldown-radial-progress" class="radial-fg cooldown-fg" cx="100" cy="100" r="88"></circle>
+                        </svg>
+                        <div class="radial-center-text">
+                            <span id="cooldown-countdown-number" class="radial-seconds">30</span>
+                            <span class="radial-unit">DETIK</span>
+                        </div>
+                    </div>
+
+                    <div class="cooldown-tips">
+                        <div class="tip-item">
+                            <span class="tip-icon"><react-icon name="FaLightbulb" color="#fbbf24"></react-icon></span>
+                            <span class="tip-text">Siapkan strategi untuk ronde berikutnya.</span>
+                        </div>
+                        <div class="tip-item">
+                            <span class="tip-icon"><react-icon name="FaBolt" color="#06b6d4"></react-icon></span>
+                            <span class="tip-text">Jangan lupa ketik <b>!kiri</b> / <b>!kanan</b> / <b>!pilih 1-4</b> saat tantangan dibuka</span>
+                        </div>
+                    </div>
+
+                    <div class="cooldown-survivors-preview">
+                        <div class="preview-title">PEMAIN YANG MASIH BERTAHAN: <span id="cooldown-alive-count">0</span></div>
+                        <div id="cooldown-survivors-list" class="survivors-preview-list">
+                            <!-- Injected dynamically -->
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================================= -->
+            <!-- 7. VIEW WINNER (Celebration of Sole Survivor) -->
+            <!-- ========================================================= -->
+            <section id="view-winner" class="view-panel hidden">
+                <div class="winner-card glass-panel gold-border">
+                    <div class="winner-trophy-anim"><react-icon name="FaTrophy" size="88px" color="#fbbf24"></react-icon></div>
+                    <div class="winner-badge">SATU-SATUNYA YANG BERTAHAN</div>
+                    <h1 class="winner-hero-text">PEMENANG!</h1>
+                    
+                    <div class="winner-player-banner">
+                        <div id="winner-username" class="winner-name">@PLAYER</div>
+                        <div class="winner-reward-tag">+1000 POIN</div>
+                    </div>
+
+                    <div class="winner-stats-grid">
+                        <div class="stat-pill">
+                            <span class="pill-label">TOTAL POIN</span>
+                            <span id="winner-stat-points" class="pill-value">1,450</span>
+                        </div>
+                        <div class="stat-pill">
+                            <span class="pill-label">MENANG</span>
+                            <span id="winner-stat-wins" class="pill-value">1</span>
+                        </div>
+                        <div class="stat-pill">
+                            <span class="pill-label">PERINGKAT TERBAIK</span>
+                            <span id="winner-stat-rank" class="pill-value">#1</span>
+                        </div>
+                    </div>
+
+                    <div class="replay-prompt-box">
+                        <span class="replay-icon"><react-icon name="FaSyncAlt"></react-icon></span>
+                        <span class="replay-text">KETIK <b>!siapa</b> UNTUK MAIN LAGI</span>
+                    </div>
+                </div>
+            </section>
+
+        </div><!-- /arena-frame -->
+    </div><!-- /arena-root -->
+
+    <script src="/assets/react-icons.js"></script>
+    <script src="/overlay/core/events.js"></script>
+    <script src="/overlay/core/stateClient.js"></script>
+    <script src="app.js?v=2.5"></script>
+    <script>
+        const overlayStateClient = new window.OverlayStateClientClass((state) => {
+            window.OverlayEventBus.emit("game.state", state);
+        });
+        overlayStateClient.start();
+        window.addEventListener("pagehide", () => overlayStateClient.stop(), { once: true });
+    </script>
+</body>
+</html>

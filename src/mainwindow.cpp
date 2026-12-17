@@ -1,0 +1,695 @@
+#include "mainwindow.h"
+
+#include <QAction>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QCloseEvent>
+#include <QFrame>
+#include <QFont>
+#include <QFormLayout>
+#include <QIcon>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QStyle>
+#include <QSystemTrayIcon>
+#include <QTextDocument>
+#include <QVariant>
+#include <QDir>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QCoreApplication>
+
+#include <exception>
+#include <utility>
+#include <vector>
+
+namespace jule {
+
+MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
+    : QMainWindow(parent),
+      appDataDirectory_(std::move(appDataDirectory)),
+      settingsStore_(QDir(appDataDirectory_).filePath("settings.json")),
+      settings_(settingsStore_.load()),
+      labirinHistoryStore_(QDir(appDataDirectory_).filePath("labirin-history.json")),
+      localServer_(
+          labirinGame_,
+          QDir(QCoreApplication::applicationDirPath()).filePath("resources/overlay"),
+          &labirinHistoryStore_,
+          &settingsStore_,
+          &settings_,
+          [this](const AppSettings &settings) {
+              applySettings(settings);
+          })
+{
+    setWindowTitle(tr("JULE STUDIO Native"));
+    resize(1180, 760);
+    setMinimumSize(900, 600);
+    localServer_.setCredentialStore(&credentialStore_);
+    setupTrayIcon();
+
+    auto *root = new QWidget(this);
+    auto *layout = new QHBoxLayout(root);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    navigation_ = new QListWidget(root);
+    navigation_->setObjectName("navigation");
+    navigation_->setFixedWidth(220);
+    navigation_->addItems({
+        tr("Ringkasan"),
+        tr("Live & Platform"),
+        tr("Games & Commands"),
+        tr("Media Share"),
+        tr("OBS Overlays"),
+        tr("Pengaturan")
+    });
+
+    pages_ = new QStackedWidget(root);
+    pages_->addWidget(createPage(
+        tr("JULE STUDIO"),
+        tr("Fondasi aplikasi desktop native Windows — baseline 3.2.2."),
+        {
+            tr("Shell Qt Widgets aktif; fitur runtime belum dipindahkan."),
+            tr("Data aplikasi: %1").arg(appDataDirectory_),
+            tr("Server overlay, health, Labirin, dan SSE aktif bila URL tampil di status bar.")
+        },
+        true));
+    pages_->addWidget(createPage(
+        tr("Live & Platform"),
+        tr("Koneksi TikTok/YouTube dan event chat belum dipindahkan."),
+        {
+            tr("Connector native harus lulus proof-of-concept sebelum runtime lama dihapus."),
+            tr("Kontrak status, reconnect, normalisasi event, SSE, dan WebSocket perlu dipertahankan.")
+        }));
+    pages_->addWidget(createGamesPage());
+    pages_->addWidget(createPage(
+        tr("Media Share"),
+        tr("Queue Media Share, provider, dan Throwables belum dipindahkan."),
+        {
+            tr("Model queue, validasi, persistence, dan event overlay memerlukan compatibility tests.")
+        }));
+    pages_->addWidget(createPage(
+        tr("OBS Overlays"),
+        tr("Aset web disajikan server loopback; kompatibilitas saat ini mencakup HTTP dan SSE."),
+        {
+            tr("URL Browser Source aktif ditampilkan pada status bar aplikasi."),
+            tr("WebSocket dan seluruh kontrak backend lama belum dipindahkan.")
+        }));
+    pages_->addWidget(createSettingsPage());
+
+    layout->addWidget(navigation_);
+    layout->addWidget(pages_, 1);
+    setCentralWidget(root);
+    overlayUrlStatus_ = new QLabel(this);
+    statusBar()->addPermanentWidget(overlayUrlStatus_);
+
+    connect(navigation_, &QListWidget::currentRowChanged,
+            pages_, &QStackedWidget::setCurrentIndex);
+    navigation_->setCurrentRow(0);
+
+    connect(&labirinGame_, &labirin::LabirinGameEngine::eventOccurred,
+            this, [this](const QString &eventName, const QVariantMap &payload) {
+        labirinEvents_->appendPlainText(
+            eventName + " " + QString::fromUtf8(
+                QJsonDocument::fromVariant(QVariant(payload))
+                    .toJson(QJsonDocument::Compact)));
+        if (eventName == "LABIRIN_GAME_RESULT_READY") {
+            try {
+                if (labirinHistoryStore_.recordGameResult(payload)) {
+                    refreshLabirinHistory();
+                }
+            } catch (const std::exception &error) {
+                statusBar()->showMessage(tr("Hasil Labirin tidak tersimpan"), 10000);
+                QMessageBox::warning(
+                    this,
+                    tr("Riwayat Labirin tidak tersimpan"),
+                    QString::fromUtf8(error.what()));
+            }
+        }
+        refreshLabirinGame();
+    });
+
+    if (localServer_.listen()) {
+        const QString overlayUrl = QStringLiteral("http://127.0.0.1:%1/overlay/")
+            .arg(localServer_.port());
+        overlayUrlStatus_->setText(tr("OBS Browser Source: %1").arg(overlayUrl));
+        statusBar()->showMessage(tr("Native shell siap — fitur sedang dimigrasikan"));
+    } else {
+        overlayUrlStatus_->setText(tr("Server overlay OBS: tidak tersedia"));
+        statusBar()->showMessage(tr("Server overlay gagal dijalankan"));
+        QMessageBox::warning(
+            this,
+            tr("Server overlay tidak tersedia"),
+            localServer_.errorString());
+    }
+}
+
+void MainWindow::setupTrayIcon()
+{
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+        return;
+    }
+
+    trayIcon_ = new QSystemTrayIcon(style()->standardIcon(QStyle::SP_ComputerIcon), this);
+    trayIcon_->setToolTip(tr("JULE STUDIO Native"));
+
+    auto *menu = new QMenu(this);
+    QAction *showAction = menu->addAction(tr("Buka JULE STUDIO"));
+    menu->addSeparator();
+    QAction *quitAction = menu->addAction(tr("Keluar"));
+    trayIcon_->setContextMenu(menu);
+
+    connect(showAction, &QAction::triggered, this, &MainWindow::showFromTray);
+    connect(quitAction, &QAction::triggered, this, [] {
+        QCoreApplication::quit();
+    });
+    connect(trayIcon_, &QSystemTrayIcon::activated, this,
+            [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger ||
+            reason == QSystemTrayIcon::DoubleClick) {
+            showFromTray();
+        }
+    });
+    trayIcon_->show();
+}
+
+void MainWindow::showFromTray()
+{
+    showNormal();
+    raise();
+    activateWindow();
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (trayIcon_ && trayIcon_->isVisible()) {
+        hide();
+        event->ignore();
+        if (!closeToTrayNoticeShown_) {
+            trayIcon_->showMessage(
+                tr("JULE STUDIO tetap berjalan"),
+                tr("Aplikasi disembunyikan ke system tray. Pilih Keluar dari menu tray untuk menutupnya."),
+                QSystemTrayIcon::Information,
+                5000);
+            closeToTrayNoticeShown_ = true;
+        }
+        return;
+    }
+
+    QMainWindow::closeEvent(event);
+}
+
+QWidget *MainWindow::createGamesPage()
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 28, 36, 24);
+    layout->setSpacing(12);
+
+    auto *heading = new QLabel(tr("Labirin — uji lokal"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(22);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+
+    auto *description = new QLabel(
+        tr("Mode lokal untuk menguji lifecycle, peserta, dan pergerakan. Platform chat dan reward belum terhubung."),
+        page);
+    description->setWordWrap(true);
+    layout->addWidget(description);
+
+    labirinStatus_ = new QLabel(page);
+    layout->addWidget(labirinStatus_);
+
+    auto *gameActions = new QHBoxLayout();
+    labirinStartButton_ = new QPushButton(tr("Mulai lobi"), page);
+    labirinStopButton_ = new QPushButton(tr("Hentikan"), page);
+    gameActions->addWidget(labirinStartButton_);
+    gameActions->addWidget(labirinStopButton_);
+    gameActions->addStretch(1);
+    layout->addLayout(gameActions);
+
+    auto *joinRow = new QHBoxLayout();
+    labirinUsername_ = new QLineEdit(page);
+    labirinUsername_->setPlaceholderText(tr("Username peserta"));
+    labirinJoinButton_ = new QPushButton(tr("Gabung"), page);
+    joinRow->addWidget(labirinUsername_, 1);
+    joinRow->addWidget(labirinJoinButton_);
+    layout->addLayout(joinRow);
+
+    auto *moveRow = new QHBoxLayout();
+    labirinDirection_ = new QLineEdit(page);
+    labirinDirection_->setPlaceholderText(tr("Gerakan: up/down/left/right atau W/A/S/D"));
+    labirinMoveButton_ = new QPushButton(tr("Kirim gerakan"), page);
+    moveRow->addWidget(labirinDirection_, 1);
+    moveRow->addWidget(labirinMoveButton_);
+    layout->addLayout(moveRow);
+
+    auto *content = new QHBoxLayout();
+    auto *gameColumn = new QVBoxLayout();
+    labirinBoard_ = new QPlainTextEdit(page);
+    labirinBoard_->setReadOnly(true);
+    labirinBoard_->setMaximumWidth(360);
+    labirinBoard_->setStyleSheet("QPlainTextEdit { font-family: Consolas; font-size: 11pt; }");
+    auto *leaderboardTitle = new QLabel(tr("Leaderboard lokal"), page);
+    labirinLeaderboard_ = new QPlainTextEdit(page);
+    labirinLeaderboard_->setReadOnly(true);
+    labirinLeaderboard_->setMaximumHeight(150);
+    labirinEvents_ = new QPlainTextEdit(page);
+    labirinEvents_->setReadOnly(true);
+    labirinEvents_->document()->setMaximumBlockCount(500);
+    gameColumn->addWidget(labirinBoard_, 1);
+    gameColumn->addWidget(leaderboardTitle);
+    gameColumn->addWidget(labirinLeaderboard_);
+    content->addLayout(gameColumn);
+    content->addWidget(labirinEvents_, 1);
+    layout->addLayout(content, 1);
+
+    connect(labirinStartButton_, &QPushButton::clicked, this, [this] {
+        const auto result = labirinGame_.start("JULE STUDIO");
+        if (!result.success) {
+            labirinStatus_->setText(result.message);
+        }
+        refreshLabirinGame();
+    });
+    connect(labirinStopButton_, &QPushButton::clicked, this, [this] {
+        const auto result = labirinGame_.stop("Streamer");
+        if (!result.success) {
+            labirinStatus_->setText(result.message);
+        }
+        refreshLabirinGame();
+    });
+    connect(labirinJoinButton_, &QPushButton::clicked,
+            this, &MainWindow::joinLabirinPlayer);
+    connect(labirinMoveButton_, &QPushButton::clicked,
+            this, &MainWindow::moveLabirinPlayer);
+
+    refreshLabirinGame();
+    refreshLabirinHistory();
+    return page;
+}
+
+void MainWindow::refreshLabirinHistory()
+{
+    try {
+        const QVariantList entries = labirinHistoryStore_.leaderboard(10);
+        QStringList rows;
+        rows.reserve(entries.size());
+        for (const QVariant &entryValue : entries) {
+            const QVariantMap entry = entryValue.toMap();
+            rows.push_back(tr("%1. %2 — %3 menang, terbaik %4")
+                .arg(entry.value("rank").toInt())
+                .arg(entry.value("username").toString())
+                .arg(entry.value("wins").toInt())
+                .arg(entry.value("bestTime").toString()));
+        }
+        labirinLeaderboard_->setPlainText(
+            rows.isEmpty() ? tr("Belum ada hasil tersimpan.") : rows.join(QLatin1Char('\n')));
+    } catch (const std::exception &error) {
+        labirinLeaderboard_->setPlainText(tr("Riwayat tidak tersedia."));
+        statusBar()->showMessage(
+            tr("Riwayat Labirin gagal dimuat: %1").arg(QString::fromUtf8(error.what())),
+            10000);
+    }
+}
+
+void MainWindow::refreshLabirinGame()
+{
+    if (!labirinStatus_) {
+        return;
+    }
+
+    const QVariantMap state = labirinGame_.publicState();
+    labirinStatus_->setText(tr("Status: %1 | Peserta: %2 | Countdown: %3 | Waktu: %4s")
+        .arg(state.value("status").toString())
+        .arg(state.value("totalPlayers").toInt())
+        .arg(state.value("countdown").toInt())
+        .arg(state.value("elapsedSeconds").toDouble(), 0, 'f', 1));
+    labirinStartButton_->setEnabled(!labirinGame_.isActive());
+    labirinStopButton_->setEnabled(labirinGame_.isActive());
+    labirinJoinButton_->setEnabled(labirinGame_.isLobby());
+    labirinMoveButton_->setEnabled(labirinGame_.isPlaying());
+
+    const auto &maze = labirinGame_.currentMaze();
+    if (!maze) {
+        labirinBoard_->setPlainText(tr("Maze belum dibuat."));
+        return;
+    }
+
+    QStringList rows;
+    rows.reserve(maze->height);
+    const std::vector<labirin::Player> players = labirinGame_.players().getAllPlayers();
+    for (int y = 0; y < maze->height; ++y) {
+        QString row;
+        row.reserve(maze->width);
+        for (int x = 0; x < maze->width; ++x) {
+            QChar cell = maze->grid[y][x] == 1 ? QLatin1Char('#') : QLatin1Char(' ');
+            if (x == maze->start.x && y == maze->start.y) {
+                cell = QLatin1Char('S');
+            }
+            if (x == maze->exit.x && y == maze->exit.y) {
+                cell = QLatin1Char('E');
+            }
+            for (const labirin::Player &player : players) {
+                if (x == player.x && y == player.y) {
+                    cell = QLatin1Char('P');
+                }
+            }
+            row.append(cell);
+        }
+        rows.push_back(row);
+    }
+    labirinBoard_->setPlainText(rows.join(QLatin1Char('\n')));
+}
+
+void MainWindow::joinLabirinPlayer()
+{
+    const auto result = labirinGame_.join(labirinUsername_->text());
+    if (!result.success) {
+        labirinStatus_->setText(tr("Gagal bergabung: %1").arg(result.reason));
+        return;
+    }
+    refreshLabirinGame();
+}
+
+void MainWindow::moveLabirinPlayer()
+{
+    const auto result = labirinGame_.movePlayer(
+        labirinUsername_->text(), labirinDirection_->text());
+    if (!result.success) {
+        labirinStatus_->setText(tr("Gerakan ditolak: %1").arg(result.reason));
+        return;
+    }
+    labirinDirection_->clear();
+    refreshLabirinGame();
+}
+
+QWidget *MainWindow::createSettingsPage()
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 32, 36, 28);
+    layout->setSpacing(16);
+
+    auto *heading = new QLabel(tr("Pengaturan"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(24);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+
+    auto *description = new QLabel(
+        tr("Pengaturan non-rahasia disimpan lokal. API key disimpan di Windows Credential Manager dan tidak ditampilkan kembali; konektor runtime native belum terhubung."),
+        page);
+    description->setWordWrap(true);
+    layout->addWidget(description);
+
+    auto *form = new QFormLayout();
+    tiktokUsername_ = new QLineEdit(settings_.tiktokUsername, page);
+    tiktokUsername_->setMaxLength(128);
+    ytChannelLiveId_ = new QLineEdit(settings_.ytChannelLiveId, page);
+    ytChannelLiveId_->setMaxLength(2048);
+    ytChannelLiveOwner_ = new QLineEdit(settings_.ytChannelLiveOwner, page);
+    ytChannelLiveOwner_->setMaxLength(256);
+    ytTargetGoal_ = new QSpinBox(page);
+    ytTargetGoal_->setRange(0, 1000000000);
+    ytTargetGoal_->setValue(settings_.ytTargetGoal);
+    geminiApiKey_ = new QLineEdit(page);
+    geminiApiKey_->setEchoMode(QLineEdit::Password);
+    geminiApiKey_->setMaxLength(
+        static_cast<int>(CredentialStore::MaximumCredentialBytes));
+    geminiApiKey_->setPlaceholderText(tr("Kosongkan untuk mempertahankan key tersimpan"));
+    clearGeminiApiKey_ = new QCheckBox(tr("Hapus key Gemini tersimpan"), page);
+    deepgramApiKey_ = new QLineEdit(page);
+    deepgramApiKey_->setEchoMode(QLineEdit::Password);
+    deepgramApiKey_->setMaxLength(
+        static_cast<int>(CredentialStore::MaximumCredentialBytes));
+    deepgramApiKey_->setPlaceholderText(tr("Kosongkan untuk mempertahankan key tersimpan"));
+    clearDeepgramApiKey_ = new QCheckBox(tr("Hapus key Deepgram tersimpan"), page);
+    tiktokApiKey_ = new QLineEdit(page);
+    tiktokApiKey_->setEchoMode(QLineEdit::Password);
+    tiktokApiKey_->setMaxLength(
+        static_cast<int>(CredentialStore::MaximumCredentialBytes));
+    tiktokApiKey_->setPlaceholderText(tr("Kosongkan untuk mempertahankan key tersimpan"));
+    clearTiktokApiKey_ = new QCheckBox(tr("Hapus key TikTok tersimpan"), page);
+    aiChatResponsesEnabled_ = new QCheckBox(tr("Aktifkan respons AI pada chat"), page);
+    aiChatResponsesEnabled_->setChecked(settings_.aiChatResponsesEnabled);
+
+    geminiModel_ = new QComboBox(page);
+    geminiModel_->addItems({
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-pro"
+    });
+    geminiModel_->setCurrentText(settings_.geminiModel);
+
+    geminiTtsVoice_ = new QComboBox(page);
+    geminiTtsVoice_->addItems({
+        "Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede",
+        "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba",
+        "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar",
+        "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird",
+        "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat"
+    });
+    geminiTtsVoice_->setCurrentText(settings_.geminiTtsVoice);
+
+    voiceSpeed_ = new QComboBox(page);
+    voiceSpeed_->addItem(tr("Lambat"), "slow");
+    voiceSpeed_->addItem(tr("Normal"), "normal");
+    voiceSpeed_->addItem(tr("Cepat"), "fast");
+    voiceSpeed_->setCurrentIndex(voiceSpeed_->findData(settings_.voiceSpeed));
+
+    form->addRow(tr("TikTok username"), tiktokUsername_);
+    form->addRow(tr("YouTube live source"), ytChannelLiveId_);
+    form->addRow(tr("YouTube channel owner"), ytChannelLiveOwner_);
+    form->addRow(tr("Target YouTube"), ytTargetGoal_);
+    form->addRow(tr("Model Gemini"), geminiModel_);
+    form->addRow(tr("Suara TTS"), geminiTtsVoice_);
+    form->addRow(tr("Kecepatan suara"), voiceSpeed_);
+    form->addRow(tr("Gemini API key"), geminiApiKey_);
+    form->addRow(QString(), clearGeminiApiKey_);
+    form->addRow(tr("Deepgram API key"), deepgramApiKey_);
+    form->addRow(QString(), clearDeepgramApiKey_);
+    form->addRow(tr("TikTok API key"), tiktokApiKey_);
+    form->addRow(QString(), clearTiktokApiKey_);
+    form->addRow(QString(), aiChatResponsesEnabled_);
+    auto *formContent = new QWidget(page);
+    formContent->setLayout(form);
+    auto *formScrollArea = new QScrollArea(page);
+    formScrollArea->setFrameShape(QFrame::NoFrame);
+    formScrollArea->setWidgetResizable(true);
+    formScrollArea->setWidget(formContent);
+    layout->addWidget(formScrollArea, 1);
+
+    credentialStatus_ = new QLabel(page);
+    credentialStatus_->setWordWrap(true);
+    layout->addWidget(credentialStatus_);
+    refreshCredentialStatus();
+
+    auto *saveButton = new QPushButton(tr("Simpan pengaturan"), page);
+    connect(saveButton, &QPushButton::clicked, this, [this] {
+        saveSettings();
+    });
+    layout->addWidget(saveButton, 0, Qt::AlignLeft);
+
+    settingsStatus_ = new QLabel(page);
+    settingsStatus_->setWordWrap(true);
+    layout->addWidget(settingsStatus_);
+    layout->addStretch(1);
+    return page;
+}
+
+void MainWindow::saveSettings()
+{
+    AppSettings updated;
+    updated.tiktokUsername = tiktokUsername_->text().trimmed();
+    updated.ytChannelLiveId = ytChannelLiveId_->text().trimmed();
+    updated.ytChannelLiveOwner = ytChannelLiveOwner_->text().trimmed();
+    updated.ytTargetGoal = ytTargetGoal_->value();
+    updated.aiChatResponsesEnabled = aiChatResponsesEnabled_->isChecked();
+    updated.geminiModel = geminiModel_->currentText();
+    updated.geminiTtsVoice = geminiTtsVoice_->currentText();
+    updated.voiceSpeed = voiceSpeed_->currentData().toString();
+
+    QVector<CredentialChange> credentialChanges;
+    const auto collectCredential = [&credentialChanges](
+        QLineEdit *field,
+        QCheckBox *clearBox,
+        CredentialId id) {
+        const QString value = field->text().trimmed();
+        if (clearBox->isChecked()) {
+            if (!value.isEmpty()) {
+                return false;
+            }
+            credentialChanges.push_back({id, std::nullopt});
+        } else if (!value.isEmpty()) {
+            credentialChanges.push_back({id, value});
+        }
+        return true;
+    };
+    if (!collectCredential(geminiApiKey_, clearGeminiApiKey_, CredentialId::GeminiApiKey) ||
+        !collectCredential(
+            deepgramApiKey_, clearDeepgramApiKey_, CredentialId::DeepgramApiKey) ||
+        !collectCredential(tiktokApiKey_, clearTiktokApiKey_, CredentialId::TikTokApiKey)) {
+        settingsStatus_->setStyleSheet("QLabel { color: #a12622; }");
+        settingsStatus_->setText(
+            tr("Kosongkan kolom API key sebelum memilih opsi hapus."));
+        return;
+    }
+
+    try {
+        settingsStore_.validate(updated);
+        QVector<CredentialChange> previousCredentials;
+        if (!credentialChanges.isEmpty()) {
+            if (!credentialStore_.isAvailable()) {
+                throw std::runtime_error("Windows Credential Manager is unavailable.");
+            }
+            previousCredentials = credentialStore_.applyChanges(credentialChanges);
+        }
+        try {
+            settingsStore_.save(updated);
+        } catch (const std::exception &) {
+            if (!previousCredentials.isEmpty()) {
+                try {
+                    credentialStore_.applyChanges(previousCredentials);
+                } catch (const std::exception &) {
+                    throw std::runtime_error(
+                        "Credential changes could not be rolled back after settings save failed.");
+                }
+            }
+            throw;
+        }
+
+        settings_ = updated;
+        geminiApiKey_->clear();
+        deepgramApiKey_->clear();
+        tiktokApiKey_->clear();
+        clearGeminiApiKey_->setChecked(false);
+        clearDeepgramApiKey_->setChecked(false);
+        clearTiktokApiKey_->setChecked(false);
+        refreshCredentialStatus();
+        settingsStatus_->setStyleSheet("QLabel { color: #176b3a; }");
+        settingsStatus_->setText(
+            tr("Pengaturan tersimpan; API key dikelola terpisah oleh Windows Credential Manager."));
+        statusBar()->showMessage(tr("Pengaturan lokal tersimpan"), 5000);
+    } catch (const std::exception &error) {
+        settingsStatus_->setStyleSheet("QLabel { color: #a12622; }");
+        settingsStatus_->setText(tr("Gagal menyimpan pengaturan."));
+        QMessageBox::warning(
+            this,
+            tr("Pengaturan tidak tersimpan"),
+            QString::fromUtf8(error.what()));
+    }
+}
+
+void MainWindow::refreshCredentialStatus()
+{
+    const bool available = credentialStore_.isAvailable();
+    geminiApiKey_->setEnabled(available);
+    clearGeminiApiKey_->setEnabled(available);
+    deepgramApiKey_->setEnabled(available);
+    clearDeepgramApiKey_->setEnabled(available);
+    tiktokApiKey_->setEnabled(available);
+    clearTiktokApiKey_->setEnabled(available);
+    if (!available) {
+        credentialStatus_->setStyleSheet("QLabel { color: #775600; }");
+        credentialStatus_->setText(
+            tr("Windows Credential Manager tidak tersedia; API key tidak dapat disimpan."));
+        return;
+    }
+
+    try {
+        const auto statusFor = [this](CredentialId id) {
+            return credentialStore_.read(id).has_value()
+                ? tr("tersimpan")
+                : tr("belum disetel");
+        };
+        credentialStatus_->setStyleSheet("QLabel { color: #444444; }");
+        credentialStatus_->setText(
+            tr("Windows Credential Manager — Gemini: %1; Deepgram: %2; TikTok: %3.")
+                .arg(statusFor(CredentialId::GeminiApiKey))
+                .arg(statusFor(CredentialId::DeepgramApiKey))
+                .arg(statusFor(CredentialId::TikTokApiKey)));
+    } catch (const std::exception &error) {
+        credentialStatus_->setStyleSheet("QLabel { color: #a12622; }");
+        credentialStatus_->setText(
+            tr("Status credential tidak dapat dibaca: %1").arg(QString::fromUtf8(error.what())));
+    }
+}
+
+void MainWindow::applySettings(const AppSettings &settings)
+{
+    settings_ = settings;
+    tiktokUsername_->setText(settings_.tiktokUsername);
+    ytChannelLiveId_->setText(settings_.ytChannelLiveId);
+    ytChannelLiveOwner_->setText(settings_.ytChannelLiveOwner);
+    ytTargetGoal_->setValue(settings_.ytTargetGoal);
+    aiChatResponsesEnabled_->setChecked(settings_.aiChatResponsesEnabled);
+    geminiModel_->setCurrentText(settings_.geminiModel);
+    geminiTtsVoice_->setCurrentText(settings_.geminiTtsVoice);
+    voiceSpeed_->setCurrentIndex(voiceSpeed_->findData(settings_.voiceSpeed));
+    refreshCredentialStatus();
+    settingsStatus_->setStyleSheet("QLabel { color: #176b3a; }");
+    settingsStatus_->setText(tr("Pengaturan diperbarui melalui API lokal."));
+}
+
+QWidget *MainWindow::createPage(
+    const QString &title,
+    const QString &description,
+    const QStringList &details,
+    bool readyPage)
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 32, 36, 28);
+    layout->setSpacing(16);
+
+    auto *heading = new QLabel(title, page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(24);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+
+    auto *summary = new QLabel(description, page);
+    summary->setWordWrap(true);
+    layout->addWidget(summary);
+
+    auto *status = new QLabel(
+        readyPage ? tr("SHELL NATIVE AKTIF") : tr("BELUM DIPORT"),
+        page);
+    status->setObjectName(readyPage ? "readyStatus" : "pendingStatus");
+    status->setStyleSheet(
+        readyPage
+            ? "QLabel { color: #176b3a; background: #e6f4ea; }"
+            : "QLabel { color: #775600; background: #fff4d6; }");
+    status->setMargin(8);
+    status->setMaximumWidth(220);
+    layout->addWidget(status);
+
+    for (const QString &detail : details) {
+        auto *card = new QFrame(page);
+        card->setFrameShape(QFrame::StyledPanel);
+        auto *cardLayout = new QVBoxLayout(card);
+        auto *label = new QLabel(detail, card);
+        label->setWordWrap(true);
+        cardLayout->addWidget(label);
+        layout->addWidget(card);
+    }
+
+    layout->addStretch(1);
+    return page;
+}
+
+} // namespace jule

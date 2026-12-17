@@ -1,0 +1,186 @@
+#interaction-war-widget {
+  position: fixed;
+  z-index: 10000;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+#interaction-war-widget[hidden] { display: none; }
+#interaction-war-widget #flight-layer { position: absolute; inset: 0; }
+
+#interaction-war-widget .effect-scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  animation: jule-iw-scene-out var(--duration, 3000ms) linear forwards;
+}
+
+#interaction-war-widget .account {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  width: clamp(110px, 16vw, 220px);
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  animation: jule-iw-account-in var(--duration, 3000ms) ease-out both;
+}
+
+#interaction-war-widget .account.actor { left: 23%; }
+#interaction-war-widget .account.target { left: 77%; }
+#interaction-war-widget .effect-scene:not(.has-target) .account.actor { left: 39%; }
+
+#interaction-war-widget .avatar-frame {
+  position: relative;
+  width: clamp(82px, 12vw, 164px);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: clamp(3px, .45vw, 6px) solid #fff;
+  border-radius: 50%;
+  background: linear-gradient(140deg, #342660, #10182d 65%, #e74591);
+  box-shadow: 0 0 0 5px rgba(255,255,255,.16), 0 0 32px rgba(107,220,255,.65), 0 12px 30px rgba(0,0,0,.5);
+}
+
+#interaction-war-widget .account.target .avatar-frame {
+  box-shadow: 0 0 0 5px rgba(255,255,255,.16), 0 0 34px rgba(255,88,133,.78), 0 12px 30px rgba(0,0,0,.5);
+}
+
+#interaction-war-widget .account-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+#interaction-war-widget .avatar-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font: 900 clamp(28px, 5vw, 66px)/1 "Segoe UI", sans-serif;
+  letter-spacing: .03em;
+}
+
+#interaction-war-widget .avatar-fallback[hidden] { display: none; }
+
+#interaction-war-widget .account-name {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 6px 13px;
+  border: 1px solid rgba(255,255,255,.55);
+  border-radius: 999px;
+  background: rgba(15,18,35,.82);
+  box-shadow: 0 6px 18px rgba(0,0,0,.35);
+  color: #fff;
+  font: 800 clamp(12px, 1.6vw, 21px)/1.15 "Segoe UI", sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#interaction-war-widget .projectile {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: 50%;
+  width: clamp(72px, 12vw, 164px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  animation: jule-iw-projectile-hit var(--duration, 3000ms) cubic-bezier(.25,.7,.25,1) both;
+}
+
+#interaction-war-widget .effect-scene:not(.has-target) .projectile {
+  animation-name: jule-iw-self-effect;
+}
+
+#interaction-war-widget .item-asset {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 10px 14px rgba(0,0,0,.5));
+  object-fit: contain;
+}
+
+#interaction-war-widget .account.target::before {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: clamp(110px, 16vw, 220px);
+  aspect-ratio: 1;
+  border: 3px solid rgba(255,255,255,.9);
+  border-radius: 50%;
+  box-shadow: 0 0 28px 8px rgba(255,83,114,.55), inset 0 0 24px rgba(255,83,114,.42);
+  content: "";
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(.3);
+  animation: jule-iw-impact var(--duration, 3000ms) ease-out both;
+  z-index: -1;
+}
+
+#interaction-war-widget .effect-scene.bom .account.target::before,
+#interaction-war-widget .effect-scene.petir .account.target::before { border-color: #ffe66d; }
+
+#interaction-war-widget .effect-scene.bunga .account.target::before,
+#interaction-war-widget .effect-scene.love .account.target::before,
+#interaction-war-widget .effect-scene.mahkota .account.target::before { border-color: #ff91c7; }
+
+#interaction-war-widget.compact .avatar-frame {
+  width: clamp(68px, 10vw, 128px);
+}
+
+#interaction-war-widget.compact .projectile {
+  width: clamp(60px, 9vw, 120px);
+}
+
+#interaction-war-widget.compact .account-name {
+  font-size: clamp(11px, 1.2vw, 16px);
+}
+
+@keyframes jule-iw-scene-out {
+  0%, 78% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes jule-iw-account-in {
+  0% { opacity: 0; filter: blur(5px); }
+  12% { opacity: 1; filter: blur(0); }
+  100% { opacity: 1; }
+}
+
+@keyframes jule-iw-projectile-hit {
+  0% { opacity: 0; transform: translate(-50%, -50%) translateX(-25vw) rotate(-35deg) scale(.45); }
+  14% { opacity: 1; transform: translate(-50%, -50%) translateX(-20vw) rotate(0) scale(1.05); }
+  72% { opacity: 1; transform: translate(-50%, -50%) translateX(20vw) rotate(420deg) scale(.8); }
+  82% { opacity: 0; transform: translate(-50%, -50%) translateX(21vw) rotate(480deg) scale(1.55); }
+  100% { opacity: 0; transform: translate(-50%, -50%) translateX(21vw) rotate(480deg) scale(1.55); }
+}
+
+@keyframes jule-iw-self-effect {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.25) rotate(-25deg); }
+  12% { opacity: 1; transform: translate(-50%, -50%) scale(1.2) rotate(8deg); }
+  70% { opacity: 1; transform: translate(-50%, -60%) scale(1) rotate(-8deg); }
+  100% { opacity: 0; transform: translate(-50%, -110%) scale(.6) rotate(20deg); }
+}
+
+@keyframes jule-iw-impact {
+  0%, 68% { opacity: 0; transform: translate(-50%, -50%) scale(.3); }
+  76% { opacity: .9; transform: translate(-50%, -50%) scale(1.2); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.65); }
+}
+
+@media (orientation: portrait) {
+  #interaction-war-widget .account.actor { left: 22%; }
+  #interaction-war-widget .account.target { left: 78%; }
+  #interaction-war-widget .effect-scene:not(.has-target) .account.actor { left: 34%; }
+  #interaction-war-widget .avatar-frame { width: clamp(78px, 19vw, 150px); }
+  #interaction-war-widget .projectile { width: clamp(76px, 18vw, 145px); }
+  #interaction-war-widget .account-name { font-size: clamp(12px, 3vw, 19px); }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  #interaction-war-widget .avatar-frame { width: clamp(58px, 17vh, 105px); }
+  #interaction-war-widget .projectile { width: clamp(58px, 16vh, 100px); }
+  #interaction-war-widget .account-name { font-size: clamp(10px, 2.4vh, 14px); }
+}

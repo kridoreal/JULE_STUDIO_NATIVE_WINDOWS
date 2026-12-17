@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JULE Media Share — OBS Browser Source Overlay</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/overlay/mediashare/style.css">
+</head>
+<body>
+  <main id="ms-root" class="ms-root ms-hidden" data-aspect="16:9" data-orientation="landscape" aria-live="polite">
+    <section id="ms-card" class="ms-card">
+      <header class="ms-header">
+        <div class="ms-sender">
+          <span id="ms-platform-badge" class="ms-platform ms-platform-tiktok">TIKTOK</span>
+          <span id="ms-sender-name" class="ms-sender-name">@viewer</span>
+        </div>
+        <div class="ms-status-wrap">
+          <span id="ms-status-label" class="ms-status-label">Media Starting</span>
+          <span id="ms-timer" class="ms-timer">00:00 / 00:00</span>
+        </div>
+      </header>
+
+      <div id="ms-stage" class="ms-stage">
+        <div id="ms-player-mount" class="ms-player-mount"></div>
+
+        <div id="ms-audio-visual" class="ms-audio-visual" hidden>
+          <div class="ms-audio-art">
+            <img id="ms-audio-thumb" class="ms-audio-thumb" alt="" hidden>
+            <div id="ms-audio-fallback" class="ms-audio-fallback">AUDIO</div>
+          </div>
+          <div class="ms-eq" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+
+        <div id="ms-paused-curtain" class="ms-paused-curtain" hidden>
+          <span>MEDIA PAUSED</span>
+        </div>
+
+        <div id="ms-notice-curtain" class="ms-notice-curtain" hidden>
+          <span id="ms-notice-title" class="ms-notice-title">Media Finished</span>
+          <span id="ms-notice-sub" class="ms-notice-sub"></span>
+        </div>
+      </div>
+
+      <footer class="ms-footer">
+        <div class="ms-meta">
+          <h1 id="ms-media-title" class="ms-media-title">Menunggu Media...</h1>
+          <p id="ms-viewer-message" class="ms-viewer-message" hidden></p>
+        </div>
+        <div class="ms-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="ms-progress-fill" class="ms-progress-fill"></div>
+        </div>
+        <div id="ms-next-row" class="ms-next-row" hidden>
+          <span class="ms-next-label">Selanjutnya:</span>
+          <span id="ms-next-title" class="ms-next-title"></span>
+        </div>
+      </footer>
+    </section>
+  </main>
+
+  <script src="/overlay/mediashare/app.js"></script>
+</body>
+</html>

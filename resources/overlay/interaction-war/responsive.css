@@ -1,0 +1,9 @@
+@media (orientation: portrait) {
+  .flight { font-size: clamp(88px, 22vw, 190px); }
+  .compact .flight { font-size: clamp(66px, 16vw, 140px); }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .flight { font-size: clamp(56px, 14vh, 105px); }
+  .compact .flight { font-size: clamp(42px, 11vh, 82px); }
+}

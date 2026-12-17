@@ -1,0 +1,103 @@
+<main class="tts-shell">
+    <div class="tts-backdrop tts-backdrop--one"></div>
+    <div class="tts-backdrop tts-backdrop--two"></div>
+
+    <header class="tts-header">
+        <div class="tts-brand">
+            <div class="tts-icon-ring" aria-hidden="true">
+                <div class="tts-icon-core">J</div>
+            </div>
+            <div class="tts-brand-details">
+                <p class="tts-kicker"><span class="tts-live-dot"></span> LIVE WORD CHALLENGE</p>
+                <h1>JULE <span>TTS</span></h1>
+            </div>
+        </div>
+        <div class="tts-header-stats">
+            <div class="tts-round-badge">
+                <span class="tts-pill-label" id="tts-stage-label">STATUS</span>
+                <strong id="tts-round">MENUNGGU</strong>
+            </div>
+            <div class="tts-timer-badge" id="tts-timer-card">
+                <div class="tts-timer-dial">
+                    <svg class="tts-timer-svg" viewBox="0 0 44 44" aria-hidden="true">
+                        <circle class="tts-timer-bg" cx="22" cy="22" r="18"></circle>
+                        <circle class="tts-timer-fill" id="tts-timer-ring" cx="22" cy="22" r="18"></circle>
+                    </svg>
+                    <span id="tts-timer">--:--</span>
+                </div>
+                <span class="tts-timer-unit">WAKTU</span>
+            </div>
+        </div>
+    </header>
+
+    <section class="tts-theme-strip">
+        <span class="tts-section-label">TEMA AKTIF</span>
+        <strong id="tts-theme">Menunggu tema dari live chat</strong>
+        <span class="tts-difficulty" id="tts-difficulty">COMMUNITY PICK</span>
+    </section>
+
+    <section class="tts-voting-panel" id="tts-voting-panel" hidden>
+        <div class="tts-panel-heading">
+            <span class="tts-section-label">PILIH TEMA</span>
+            <p>Ketik <b>!vote 1–4</b> di live chat</p>
+        </div>
+        <div class="tts-theme-options" id="tts-theme-options"></div>
+    </section>
+
+    <section class="tts-collection-panel" id="tts-collection-panel" hidden>
+        <div class="tts-panel-heading">
+            <span class="tts-section-label">IDE TEMA LIVE CHAT</span>
+            <p id="tts-collection-count">Waktu tersisa 30 detik</p>
+        </div>
+        <p class="tts-supported-themes" id="tts-supported-themes"></p>
+        <p class="tts-suggestion-notice" id="tts-suggestion-notice" aria-live="polite"></p>
+        <div class="tts-suggestion-list" id="tts-suggestion-list"></div>
+    </section>
+
+    <section class="tts-board-panel" id="tts-board-panel">
+        <div class="tts-panel-heading">
+            <span class="tts-section-label">PAPAN KATA</span>
+            <p id="tts-board-caption">Susun huruf acak untuk menemukan kata</p>
+        </div>
+        <div class="tts-crossword-wrap">
+            <div class="tts-crossword-grid" id="tts-crossword-grid" aria-label="Grid teka-teki silang"></div>
+        </div>
+        <div class="tts-game-details">
+            <section class="tts-detail-block tts-rack-block">
+                <div class="tts-panel-heading tts-rack-heading">
+                    <span class="tts-section-label">RAK HURUF ACAK BERSAMA · 4–10 HURUF</span>
+                    <p>Huruf dapat dipakai ulang</p>
+                </div>
+                <div class="tts-shared-letter-rack" id="tts-shared-letter-rack" aria-label="Rak huruf acak bersama"></div>
+            </section>
+            <section class="tts-detail-block tts-words-block">
+                <div class="tts-panel-heading tts-word-list-heading">
+                    <span class="tts-section-label">KATA YANG HARUS DITEMUKAN</span>
+                    <p>Jawab di live chat</p>
+                </div>
+                <div class="tts-word-board" id="tts-word-board" aria-live="polite">
+                    <div class="tts-empty-state">Papan permainan akan muncul di sini</div>
+                </div>
+            </section>
+        </div>
+    </section>
+
+    <section class="tts-leaderboard-panel" id="tts-leaderboard-panel" hidden>
+        <div class="tts-panel-heading">
+            <span class="tts-section-label" id="tts-leaderboard-heading">TOP 5 PEMAIN</span>
+            <p id="tts-last-winner">Belum ada jawaban benar</p>
+        </div>
+        <div class="tts-leaderboard" id="tts-leaderboard"></div>
+    </section>
+
+    <section class="tts-winner-panel" id="tts-winner-panel" hidden>
+        <span class="tts-section-label">JAWABAN TERPECAHKAN</span>
+        <strong class="tts-winner-answer" id="tts-winner-answer"></strong>
+        <p><span id="tts-winner-name"></span><span id="tts-winner-points"></span></p>
+    </section>
+
+    <footer class="tts-footer">
+        <span id="tts-progress">0 KATA TERPECAHKAN</span>
+        <span class="tts-footer-hint" id="tts-status">JAWAB LANGSUNG DI LIVE CHAT</span>
+    </footer>
+</main>

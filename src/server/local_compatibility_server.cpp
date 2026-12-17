@@ -1,0 +1,1669 @@
+#include "local_compatibility_server.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QStringList>
+#include <QUrl>
+#include <QUrlQuery>
+#include <QTcpSocket>
+#include <QVariantMap>
+#include <QUuid>
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <limits>
+#include <utility>
+
+namespace jule {
+namespace {
+
+constexpr qsizetype kMaximumHeaderBytes = 16 * 1024;
+constexpr qsizetype kMaximumBodyBytes = 32 * 1024;
+constexpr qsizetype kMaximumRequestBytes = kMaximumHeaderBytes + kMaximumBodyBytes + 4;
+constexpr qsizetype kMaximumQueuedSseBytes = 64 * 1024;
+constexpr int kMaximumChatMessages = 80;
+constexpr int kMaximumEventStreams = 64;
+
+QByteArray reasonPhrase(int statusCode)
+{
+    switch (statusCode) {
+    case 200: return "OK";
+    case 204: return "No Content";
+    case 308: return "Permanent Redirect";
+    case 400: return "Bad Request";
+    case 403: return "Forbidden";
+    case 404: return "Not Found";
+    case 405: return "Method Not Allowed";
+    case 413: return "Content Too Large";
+    case 415: return "Unsupported Media Type";
+    case 431: return "Request Header Fields Too Large";
+    case 501: return "Not Implemented";
+    case 500: return "Internal Server Error";
+    case 503: return "Service Unavailable";
+    default: return "Error";
+    }
+}
+
+QByteArray contentTypeForPath(const QString &path)
+{
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == "html") return "text/html; charset=utf-8";
+    if (suffix == "js") return "text/javascript; charset=utf-8";
+    if (suffix == "css") return "text/css; charset=utf-8";
+    if (suffix == "json") return "application/json; charset=utf-8";
+    if (suffix == "svg") return "image/svg+xml";
+    if (suffix == "png") return "image/png";
+    if (suffix == "jpg" || suffix == "jpeg") return "image/jpeg";
+    if (suffix == "webp") return "image/webp";
+    if (suffix == "woff2") return "font/woff2";
+    if (suffix == "mp3") return "audio/mpeg";
+    if (suffix == "wav") return "audio/wav";
+    return "application/octet-stream";
+}
+
+QVariantMap playerResultToVariant(
+    const labirin::PlayerResult &result,
+    int totalPlayers)
+{
+    QVariantMap payload = {
+        {"success", result.success},
+        {"reason", result.reason},
+        {"moved", result.moved},
+        {"finished", result.finished},
+        {"rank", result.rank},
+        {"moveCount", result.moveCount},
+        {"direction", result.direction},
+        {"totalPlayers", totalPlayers}
+    };
+    if (result.player) {
+        payload.insert("username", result.player->username);
+        payload.insert("x", result.player->x);
+        payload.insert("y", result.player->y);
+        payload.insert("userId", result.player->userId);
+    }
+    if (result.finishTime) {
+        payload.insert("finishTime", *result.finishTime);
+    }
+    return payload;
+}
+
+} // namespace
+
+LocalCompatibilityServer::LocalCompatibilityServer(
+    labirin::LabirinGameEngine &gameEngine,
+    QString overlayRoot,
+    labirin::LabirinHistoryStore *historyStore,
+    SettingsStore *settingsStore,
+    AppSettings *settings,
+    std::function<void(const AppSettings &)> settingsUpdated,
+    QObject *parent)
+    : QObject(parent),
+      gameEngine_(gameEngine),
+      historyStore_(historyStore),
+      settingsStore_(settingsStore),
+      settings_(settings),
+      settingsUpdated_(std::move(settingsUpdated)),
+      overlayRoot_(QDir::cleanPath(std::move(overlayRoot)))
+{
+    connect(&server_, &QTcpServer::newConnection,
+            this, &LocalCompatibilityServer::acceptConnections);
+    connect(&gameEngine_, &labirin::LabirinGameEngine::eventOccurred,
+            this, [this] {
+        publishOverlayState();
+    });
+    connect(&heartbeatTimer_, &QTimer::timeout,
+            this, &LocalCompatibilityServer::sendHeartbeat);
+    heartbeatTimer_.setInterval(15000);
+}
+
+LocalCompatibilityServer::~LocalCompatibilityServer()
+{
+    close();
+}
+
+bool LocalCompatibilityServer::listen(quint16 requestedPort)
+{
+    if (server_.isListening()) {
+        errorString_ = "Local compatibility server is already listening.";
+        return false;
+    }
+
+    const QString canonicalRoot = QFileInfo(overlayRoot_).canonicalFilePath();
+    if (canonicalRoot.isEmpty() || !QFileInfo(canonicalRoot).isDir()) {
+        errorString_ = "OBS overlay asset directory is unavailable.";
+        return false;
+    }
+    overlayRoot_ = canonicalRoot;
+
+    if (!server_.listen(QHostAddress::LocalHost, requestedPort)) {
+        errorString_ = server_.errorString();
+        return false;
+    }
+    errorString_.clear();
+    heartbeatTimer_.start();
+    return true;
+}
+
+void LocalCompatibilityServer::close()
+{
+    heartbeatTimer_.stop();
+    server_.close();
+
+    QSet<QTcpSocket *> sockets;
+    for (QTcpSocket *socket : requestBuffers_.keys()) {
+        sockets.insert(socket);
+    }
+    sockets.unite(eventStreams_);
+    sockets.unite(chatEventStreams_);
+    requestBuffers_.clear();
+    eventStreams_.clear();
+    chatEventStreams_.clear();
+    for (QTcpSocket *socket : sockets) {
+        socket->disconnect(this);
+        socket->abort();
+        socket->deleteLater();
+    }
+}
+
+bool LocalCompatibilityServer::isListening() const
+{
+    return server_.isListening();
+}
+
+quint16 LocalCompatibilityServer::port() const
+{
+    return server_.serverPort();
+}
+
+QString LocalCompatibilityServer::errorString() const
+{
+    return errorString_;
+}
+
+void LocalCompatibilityServer::setCredentialStore(CredentialStore *credentialStore)
+{
+    credentialStore_ = credentialStore;
+}
+
+void LocalCompatibilityServer::acceptConnections()
+{
+    while (server_.hasPendingConnections()) {
+        QTcpSocket *socket = server_.nextPendingConnection();
+        if (!socket) {
+            continue;
+        }
+        if (!socket->peerAddress().isLoopback()) {
+            respond(socket, 403, "application/json; charset=utf-8",
+                    R"({"success":false,"reason":"loopback_only"})");
+            continue;
+        }
+
+        requestBuffers_.insert(socket, {});
+        connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
+            receiveRequest(socket);
+        });
+        connect(socket, &QTcpSocket::disconnected, this, [this, socket] {
+            requestBuffers_.remove(socket);
+            eventStreams_.remove(socket);
+            chatEventStreams_.remove(socket);
+            socket->deleteLater();
+        });
+    }
+}
+
+void LocalCompatibilityServer::receiveRequest(QTcpSocket *socket)
+{
+    if (!requestBuffers_.contains(socket) ||
+        eventStreams_.contains(socket) ||
+        chatEventStreams_.contains(socket)) {
+        return;
+    }
+
+    QByteArray buffer = requestBuffers_.value(socket);
+    buffer.append(socket->readAll());
+    if (buffer.size() > kMaximumRequestBytes) {
+        requestBuffers_.remove(socket);
+        reject(socket, 413, "request_too_large");
+        return;
+    }
+
+    HttpRequest request;
+    int requiredBytes = 0;
+    if (!parseRequest(buffer, request, requiredBytes)) {
+        if (requiredBytes < 0) {
+            requestBuffers_.remove(socket);
+            const int statusCode = requiredBytes == -2 ? 431
+                : requiredBytes == -3 ? 413 : 400;
+            reject(socket, statusCode, "invalid_http_request");
+            return;
+        }
+        requestBuffers_[socket] = std::move(buffer);
+        return;
+    }
+
+    requestBuffers_.remove(socket);
+    if (!validateHost(request)) {
+        reject(socket, 403, "invalid_host");
+        return;
+    }
+    dispatch(socket, request);
+}
+
+bool LocalCompatibilityServer::parseRequest(
+    const QByteArray &buffer,
+    HttpRequest &request,
+    int &requiredBytes)
+{
+    requiredBytes = 0;
+    const qsizetype headerEnd = buffer.indexOf("\r\n\r\n");
+    if (headerEnd < 0) {
+        if (buffer.size() > kMaximumHeaderBytes) {
+            requiredBytes = -2;
+        }
+        return false;
+    }
+    if (headerEnd > kMaximumHeaderBytes) {
+        requiredBytes = -2;
+        return false;
+    }
+
+    const QList<QByteArray> lines = buffer.first(headerEnd).split('\n');
+    if (lines.isEmpty()) {
+        requiredBytes = -1;
+        return false;
+    }
+
+    const QList<QByteArray> requestLine = lines.front().trimmed().split(' ');
+    if (requestLine.size() != 3 ||
+        (requestLine[2] != "HTTP/1.0" && requestLine[2] != "HTTP/1.1")) {
+        requiredBytes = -1;
+        return false;
+    }
+    request.method = requestLine[0].toUpper();
+    request.target = requestLine[1];
+    request.version = requestLine[2];
+
+    for (qsizetype index = 1; index < lines.size(); ++index) {
+        const QByteArray line = lines[index].trimmed();
+        if (line.isEmpty()) {
+            continue;
+        }
+        const qsizetype colon = line.indexOf(':');
+        if (colon <= 0) {
+            requiredBytes = -1;
+            return false;
+        }
+        const QByteArray name = line.first(colon).trimmed().toLower();
+        const QByteArray value = line.sliced(colon + 1).trimmed();
+        if (name.isEmpty() || request.headers.contains(name)) {
+            requiredBytes = -1;
+            return false;
+        }
+        request.headers.insert(name, value);
+    }
+
+    if (request.headers.contains("transfer-encoding")) {
+        requiredBytes = -1;
+        return false;
+    }
+
+    qint64 contentLength = 0;
+    if (request.headers.contains("content-length")) {
+        bool validLength = false;
+        contentLength = request.headers.value("content-length").toLongLong(&validLength);
+        if (!validLength || contentLength < 0 ||
+            contentLength > kMaximumBodyBytes) {
+            requiredBytes = contentLength > kMaximumBodyBytes ? -3 : -1;
+            return false;
+        }
+    }
+    if (contentLength > 0 && request.method != "POST") {
+        requiredBytes = -1;
+        return false;
+    }
+
+    const qint64 totalBytes = headerEnd + 4 + contentLength;
+    if (buffer.size() < totalBytes) {
+        requiredBytes = static_cast<int>(totalBytes);
+        return false;
+    }
+    if (buffer.size() != totalBytes) {
+        requiredBytes = -1;
+        return false;
+    }
+
+    request.body = buffer.mid(headerEnd + 4, contentLength);
+    return true;
+}
+
+bool LocalCompatibilityServer::validateHost(const HttpRequest &request) const
+{
+    const QByteArray host = request.headers.value("host").toLower();
+    if (host.isEmpty()) {
+        return request.version == "HTTP/1.0";
+    }
+    const QByteArray expectedAddress =
+        QByteArray("127.0.0.1:") + QByteArray::number(server_.serverPort());
+    const QByteArray expectedLocalhost =
+        QByteArray("localhost:") + QByteArray::number(server_.serverPort());
+    return host == expectedAddress || host == expectedLocalhost;
+}
+
+bool LocalCompatibilityServer::validateOrigin(const HttpRequest &request) const
+{
+    const QByteArray originValue = request.headers.value("origin");
+    if (originValue.isEmpty()) {
+        return true;
+    }
+
+    const QUrl origin = QUrl::fromEncoded(originValue, QUrl::StrictMode);
+    const QString host = origin.host().toLower();
+    const bool localHost = host == "localhost" || host == "127.0.0.1";
+    return origin.isValid() &&
+        origin.scheme() == "http" &&
+        localHost &&
+        origin.port(-1) == server_.serverPort();
+}
+
+void LocalCompatibilityServer::dispatch(
+    QTcpSocket *socket,
+    const HttpRequest &request)
+{
+    if (request.method != "GET" && request.method != "HEAD" && request.method != "POST") {
+        respond(socket, 405, "application/json; charset=utf-8",
+                R"({"success":false,"reason":"method_not_allowed"})");
+        return;
+    }
+
+    const QUrl url = QUrl::fromEncoded(request.target, QUrl::StrictMode);
+    if (!url.isValid() || !url.isRelative() || !url.scheme().isEmpty() ||
+        !url.host().isEmpty()) {
+        reject(socket, 400, "invalid_request_target");
+        return;
+    }
+    const qsizetype queryStart = request.target.indexOf('?');
+    const QByteArray encodedPath = queryStart < 0
+        ? request.target
+        : request.target.first(queryStart);
+    const QString decodedRawPath = QUrl::fromPercentEncoding(encodedPath);
+    for (const QString &segment : decodedRawPath.split(QLatin1Char('/'))) {
+        if (segment == "." || segment == "..") {
+            reject(socket, 400, "invalid_request_path");
+            return;
+        }
+    }
+
+    const QString path = url.path(QUrl::FullyDecoded);
+    if (path.contains(QLatin1Char('\\')) || path.contains(QChar::Null)) {
+        reject(socket, 400, "invalid_request_path");
+        return;
+    }
+    for (const QString &segment : path.split(QLatin1Char('/'))) {
+        if (segment == "." || segment == "..") {
+            reject(socket, 400, "invalid_request_path");
+            return;
+        }
+    }
+
+    if (request.method == "POST") {
+        if (!validateOrigin(request)) {
+            reject(socket, 403, "cross_origin_request");
+            return;
+        }
+        if (path == "/api/config") {
+            serveConfig(socket, request.body, false);
+            return;
+        }
+        if (path == "/api/chat/simulate" || path == "/overlay/chat/simulate") {
+            serveChatSimulation(socket, request.body);
+            return;
+        }
+        if (path == "/api/bot/simulate-chat") {
+            serveChatSimulation(socket, request.body, true);
+            return;
+        }
+        if (path == "/api/chat/clear" || path == "/overlay/chat/clear") {
+            chatMessages_.clear();
+            const qint64 timestamp = QDateTime::currentMSecsSinceEpoch();
+            publishChatEvent("clear", {{"timestamp", timestamp}});
+            respondJson(socket, 200, {
+                {"success", true},
+                {"message", "Pesan overlay chat berhasil dibersihkan."}
+            });
+            return;
+        }
+        if (path == "/api/labirin/action") {
+            serveLabirinAction(socket, request.body);
+            return;
+        }
+        respondJson(socket, 404, {{"success", false}, {"reason", "not_found"}});
+        return;
+    }
+
+    const bool headOnly = request.method == "HEAD";
+    if (path == "/api/config") {
+        serveConfig(socket, {}, true, headOnly);
+        return;
+    }
+    if (path == "/api/chat/recent" || path == "/overlay/chat/recent") {
+        const QString limitValue = QUrlQuery(url).queryItemValue("limit");
+        bool validLimit = false;
+        const int parsedLimit = limitValue.toInt(&validLimit);
+        const QVariantList messages = recentChatMessages(validLimit ? parsedLimit : 40);
+        respondJson(socket, 200, {
+            {"success", true},
+            {"count", messages.size()},
+            {"messages", messages}
+        }, headOnly);
+        return;
+    }
+    if (path == "/api/chat/stream" ||
+        path == "/overlay/chat/stream" ||
+        path == "/overlay/chat/events") {
+        if (headOnly) {
+            respondJson(socket, 405, {
+                {"success", false},
+                {"reason", "method_not_allowed"}
+            }, true);
+        } else {
+            openChatEventStream(socket);
+        }
+        return;
+    }
+    if (path == "/api/health") {
+        respondJson(socket, 503, {
+            {"status", "degraded"},
+            {"version", "3.2.2"},
+            {"persistentDataService", QVariantMap{{"state", "unavailable"}}},
+            {"botRunning", false},
+            {"nativeRuntime", true}
+        }, headOnly);
+        return;
+    }
+    if (path == "/api/labirin/state" ||
+        path == "/state/overlay.json" ||
+        path == "/overlay/state/overlay.json" ||
+        path == "/api/overlay") {
+        try {
+            respondJson(socket, 200, currentOverlayState(), headOnly);
+        } catch (const std::exception &) {
+            reject(socket, 503, "labirin_history_unavailable");
+        }
+        return;
+    }
+    if (path == "/api/labirin/leaderboard") {
+        if (!historyStore_) {
+            reject(socket, 503, "labirin_history_unavailable");
+            return;
+        }
+        const QString limitValue = QUrlQuery(url).queryItemValue("limit");
+        bool validLimit = false;
+        const int parsedLimit = limitValue.toInt(&validLimit);
+        const int limit = validLimit && parsedLimit != 0
+            ? std::clamp(parsedLimit, 1, 100)
+            : 10;
+        QVariantList leaderboard;
+        try {
+            leaderboard = historyStore_->leaderboard(limit);
+        } catch (const std::exception &) {
+            reject(socket, 503, "labirin_history_unavailable");
+            return;
+        }
+        respondJson(socket, 200, {
+            {"success", true},
+            {"leaderboard", leaderboard}
+        }, headOnly);
+        return;
+    }
+    const QString playerStatsPrefix = QStringLiteral("/api/labirin/stats/");
+    if (path.startsWith(playerStatsPrefix)) {
+        const QString username = path.mid(playerStatsPrefix.size());
+        if (username.isEmpty() || username.contains(QLatin1Char('/'))) {
+            reject(socket, 400, "username_required");
+            return;
+        }
+        if (!historyStore_) {
+            reject(socket, 503, "labirin_history_unavailable");
+            return;
+        }
+        try {
+            const auto stats = historyStore_->playerStats(username);
+            respondJson(socket, 200, {
+                {"success", true},
+                {"stats", stats ? QVariant(*stats) : QVariant()}
+            }, headOnly);
+        } catch (const std::exception &) {
+            reject(socket, 503, "labirin_history_unavailable");
+        }
+        return;
+    }
+    if (path == "/api/realtime/monitor" && !headOnly) {
+        openEventStream(socket, url);
+        return;
+    }
+    if (path == "/overlay" || path.startsWith("/overlay/")) {
+        serveStaticFile(socket, request, path);
+        return;
+    }
+
+    respondJson(socket, 404, {
+        {"success", false},
+        {"reason", "not_found"}
+    }, headOnly);
+}
+
+void LocalCompatibilityServer::serveStaticFile(
+    QTcpSocket *socket,
+    const HttpRequest &request,
+    const QString &path)
+{
+    QString relativePath = path.mid(QStringLiteral("/overlay").size());
+    while (relativePath.startsWith(QLatin1Char('/'))) {
+        relativePath.remove(0, 1);
+    }
+    if (relativePath.isEmpty()) {
+        relativePath = "index.html";
+    }
+
+    const QString candidate = QDir(overlayRoot_).filePath(relativePath);
+    const QString canonicalFile = QFileInfo(candidate).canonicalFilePath();
+    const QString rootPrefix = overlayRoot_ + QDir::separator();
+    if (canonicalFile.isEmpty() ||
+        !canonicalFile.startsWith(rootPrefix, Qt::CaseInsensitive) ||
+        !QFileInfo(canonicalFile).isFile()) {
+        respondJson(socket, 404, {
+            {"success", false},
+            {"reason", "asset_not_found"}
+        }, request.method == "HEAD");
+        return;
+    }
+
+    QFile file(canonicalFile);
+    if (!file.open(QIODevice::ReadOnly)) {
+        respondJson(socket, 500, {
+            {"success", false},
+            {"reason", "asset_read_failed"}
+        }, request.method == "HEAD");
+        return;
+    }
+    const QByteArray contents = file.readAll();
+    respond(socket, 200, contentTypeForPath(canonicalFile), contents, request.method == "HEAD");
+}
+
+void LocalCompatibilityServer::serveLabirinAction(
+    QTcpSocket *socket,
+    const QByteArray &body)
+{
+    const QJsonDocument document = QJsonDocument::fromJson(body);
+    if (!document.isObject()) {
+        respondJson(socket, 400, {
+            {"success", false},
+            {"reason", "invalid_json"}
+        });
+        return;
+    }
+
+    const QJsonObject input = document.object();
+    const QString action = input.value("action").toString().trimmed();
+    const QString username = input.value("username").toString().trimmed();
+    QVariantMap result;
+
+    if (action == "start") {
+        int size = 21;
+        const QJsonValue sizeValue = input.value("size");
+        if (!sizeValue.isUndefined()) {
+            bool validSize = false;
+            if (sizeValue.isDouble()) {
+                const double number = sizeValue.toDouble();
+                validSize = number == static_cast<int>(number);
+                size = validSize ? static_cast<int>(number) : 0;
+            } else if (sizeValue.isString()) {
+                size = sizeValue.toString().toInt(&validSize);
+            }
+            if (!validSize) {
+                respondJson(socket, 400, {
+                    {"success", false},
+                    {"reason", "invalid_size"}
+                });
+                return;
+            }
+        }
+
+        const auto operation = gameEngine_.start(
+            username.isEmpty() ? QStringLiteral("Dashboard") : username,
+            size);
+        result = {
+            {"success", operation.success},
+            {"reason", operation.reason},
+            {"message", operation.message}
+        };
+    } else if (action == "stop") {
+        const auto operation = gameEngine_.stop(
+            username.isEmpty() ? QStringLiteral("Dashboard") : username);
+        result = {
+            {"success", operation.success},
+            {"reason", operation.reason},
+            {"message", operation.message}
+        };
+    } else if (action == "reset") {
+        const auto operation = gameEngine_.reset();
+        result = {
+            {"success", operation.success},
+            {"reason", operation.reason},
+            {"message", operation.message}
+        };
+    } else if (action == "join") {
+        if (username.isEmpty()) {
+            respondJson(socket, 400, {
+                {"success", false},
+                {"reason", "username_required"}
+            });
+            return;
+        }
+        result = playerResultToVariant(
+            gameEngine_.join(username),
+            gameEngine_.players().count());
+    } else if (action == "move") {
+        const QString direction = input.value("direction").toString().trimmed();
+        if (username.isEmpty() || direction.isEmpty()) {
+            respondJson(socket, 400, {
+                {"success", false},
+                {"reason", "username_and_direction_required"}
+            });
+            return;
+        }
+        result = playerResultToVariant(
+            gameEngine_.movePlayer(username, direction),
+            gameEngine_.players().count());
+    } else {
+        respondJson(socket, 400, {
+            {"success", false},
+            {"reason", action.isEmpty() ? "action_required" : "unknown_action"}
+        });
+        return;
+    }
+
+    respondJson(socket, 200, result);
+}
+
+void LocalCompatibilityServer::serveChatSimulation(
+    QTcpSocket *socket,
+    const QByteArray &body,
+    bool botRoute)
+{
+    const QJsonDocument document = QJsonDocument::fromJson(body);
+    if (!document.isObject()) {
+        reject(socket, 400, "invalid_json");
+        return;
+    }
+
+    const QJsonObject input = document.object();
+    if (botRoute) {
+        const QStringList botRouteKeys = {"authorName", "message"};
+        for (const QString &key : input.keys()) {
+            if (!botRouteKeys.contains(key)) {
+                reject(socket, 400, "unsupported_chat_field");
+                return;
+            }
+        }
+    }
+    const QJsonValue typeValue = input.value("type");
+    QString type = typeValue.isUndefined()
+        ? QStringLiteral("chat")
+        : typeValue.toString();
+    if (!typeValue.isUndefined() && !typeValue.isString()) {
+        reject(socket, 400, "invalid_chat_type");
+        return;
+    }
+    if (botRoute) {
+        if (!typeValue.isUndefined() && type != "chat") {
+            reject(socket, 400, "invalid_chat_type");
+            return;
+        }
+        type = "chat";
+    }
+    const QStringList supportedTypes = {
+        "chat", "bot", "gift", "superchat", "member", "follow"
+    };
+    if (!supportedTypes.contains(type)) {
+        reject(socket, 501, "unsupported_chat_event_type");
+        return;
+    }
+    const QStringList allowedKeys = {
+        "platform", "type", "authorName", "message",
+        "isOwner", "isMod", "isMember", "amount", "purchaseAmount",
+        "coinValue", "giftType", "giftName", "giftIcon", "giftPictureUrl",
+        "color", "memberTier", "repeatCount", "level", "milestoneMonths",
+        "isGiftRedemption"
+    };
+    for (const QString &key : input.keys()) {
+        if (!allowedKeys.contains(key)) {
+            reject(socket, 400, "unsupported_chat_field");
+            return;
+        }
+    }
+
+    QString platform = "youtube";
+    if (!input.value("platform").isUndefined()) {
+        if (!input.value("platform").isString()) {
+            reject(socket, 400, "invalid_platform");
+            return;
+        }
+        platform = input.value("platform").toString().trimmed().toLower();
+    }
+    const QStringList supportedPlatforms = {
+        "youtube", "tiktok", "twitch", "kick", "jule", "simulasi"
+    };
+    if (!supportedPlatforms.contains(platform)) {
+        reject(socket, 400, "unsupported_platform");
+        return;
+    }
+    if (botRoute) {
+        platform = "simulasi";
+    }
+
+    QString authorName = "Streamer";
+    if (!input.value("authorName").isUndefined()) {
+        if (!input.value("authorName").isString()) {
+            reject(socket, 400, "invalid_author_name");
+            return;
+        }
+        authorName = input.value("authorName").toString().trimmed();
+    }
+    QString message = "Halo semuanya! Selamat datang di live stream!";
+    const bool messageProvided = !input.value("message").isUndefined();
+    if (!input.value("message").isUndefined()) {
+        if (!input.value("message").isString()) {
+            reject(socket, 400, "invalid_message");
+            return;
+        }
+        message = input.value("message").toString().trimmed();
+    }
+    if (authorName.isEmpty() || authorName.size() > 128 ||
+        message.size() > 1000 ||
+        (message.isEmpty() && (type == "chat" || type == "bot"))) {
+        reject(socket, 400, "invalid_chat_payload");
+        return;
+    }
+    const auto containsControl = [](const QString &value) {
+        return std::any_of(value.cbegin(), value.cend(), [](QChar character) {
+            return character.isNull() || character.category() == QChar::Other_Control;
+        });
+    };
+    if (containsControl(authorName) || containsControl(message)) {
+        reject(socket, 400, "invalid_chat_payload");
+        return;
+    }
+
+    const auto readFlag = [&input](const char *key, bool &value) {
+        const QJsonValue flag = input.value(QString::fromLatin1(key));
+        if (flag.isUndefined()) {
+            return true;
+        }
+        if (!flag.isBool()) {
+            return false;
+        }
+        value = flag.toBool();
+        return true;
+    };
+    bool isOwner = false;
+    bool isMod = false;
+    bool isMember = false;
+    if (!readFlag("isOwner", isOwner) ||
+        !readFlag("isMod", isMod) ||
+        !readFlag("isMember", isMember)) {
+        reject(socket, 400, "invalid_chat_badge");
+        return;
+    }
+    if (botRoute) {
+        isOwner = true;
+        isMod = true;
+    }
+
+    QVariant amount;
+    bool amountIsString = false;
+    const QJsonValue amountInput = input.value("amount");
+    if (!amountInput.isUndefined() && !amountInput.isNull()) {
+        if (amountInput.isString()) {
+            const QString purchaseText = amountInput.toString().trimmed();
+            if (purchaseText.size() > 128 || containsControl(purchaseText)) {
+                reject(socket, 400, "invalid_chat_amount");
+                return;
+            }
+            amount = purchaseText;
+            amountIsString = true;
+        } else if (amountInput.isDouble()) {
+            const double numericAmount = amountInput.toDouble();
+            if (!std::isfinite(numericAmount) || numericAmount < 0 ||
+                numericAmount > 1000000000) {
+                reject(socket, 400, "invalid_chat_amount");
+                return;
+            }
+            amount = numericAmount;
+        } else {
+            reject(socket, 400, "invalid_chat_amount");
+            return;
+        }
+    }
+
+    QString purchaseAmount;
+    if (!input.value("purchaseAmount").isUndefined() &&
+        !input.value("purchaseAmount").isNull()) {
+        if (!input.value("purchaseAmount").isString()) {
+            reject(socket, 400, "invalid_purchase_amount");
+            return;
+        }
+        purchaseAmount = input.value("purchaseAmount").toString().trimmed();
+        if (purchaseAmount.size() > 128 || containsControl(purchaseAmount)) {
+            reject(socket, 400, "invalid_purchase_amount");
+            return;
+        }
+    }
+
+    double coinValue = 0;
+    const QJsonValue coinInput = input.value("coinValue");
+    if (!coinInput.isUndefined() && !coinInput.isNull()) {
+        bool validCoin = false;
+        if (coinInput.isDouble()) {
+            coinValue = coinInput.toDouble();
+            validCoin = true;
+        } else if (coinInput.isString()) {
+            coinValue = coinInput.toString().toDouble(&validCoin);
+        }
+        if (!validCoin || !std::isfinite(coinValue) ||
+            coinValue < 0 || coinValue > 1000000000) {
+            reject(socket, 400, "invalid_coin_value");
+            return;
+        }
+    } else if (amountInput.isDouble()) {
+        coinValue = amountInput.toDouble();
+    }
+
+    QString giftType;
+    QString giftName;
+    QString giftIcon;
+    QString giftPictureUrl;
+    QString colorInput;
+    QString memberTier;
+    const auto readOptionalText = [&input](
+        const char *key,
+        QString &target,
+        int maximumLength) {
+        const QJsonValue value = input.value(QString::fromLatin1(key));
+        if (value.isUndefined() || value.isNull()) {
+            return true;
+        }
+        if (!value.isString()) {
+            return false;
+        }
+        target = value.toString().trimmed();
+        if (target.size() > maximumLength) {
+            return false;
+        }
+        for (const QChar character : target) {
+            if (character.isNull() || character.category() == QChar::Other_Control) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!readOptionalText("giftType", giftType, 32) ||
+        !readOptionalText("giftName", giftName, 128) ||
+        !readOptionalText("giftIcon", giftIcon, 128) ||
+        !readOptionalText("giftPictureUrl", giftPictureUrl, 2048) ||
+        !readOptionalText("color", colorInput, 32) ||
+        !readOptionalText("memberTier", memberTier, 128)) {
+        reject(socket, 400, "invalid_chat_event_field");
+        return;
+    }
+    if (!giftType.isEmpty() && giftType != "gift" && giftType != "superchat") {
+        reject(socket, 400, "invalid_gift_type");
+        return;
+    }
+    if (!colorInput.isEmpty() &&
+        !QRegularExpression(QStringLiteral("^#[0-9A-Fa-f]{6}$"))
+             .match(colorInput).hasMatch()) {
+        reject(socket, 400, "invalid_chat_color");
+        return;
+    }
+    if (!giftPictureUrl.isEmpty()) {
+        const QUrl imageUrl(giftPictureUrl, QUrl::StrictMode);
+        if (!imageUrl.isValid() || imageUrl.scheme() != "https" ||
+            imageUrl.host().isEmpty() || !imageUrl.userInfo().isEmpty()) {
+            reject(socket, 400, "invalid_gift_picture_url");
+            return;
+        }
+    }
+
+    const auto readInteger = [&input](
+        const char *key,
+        int &target,
+        int minimum,
+        int maximum) {
+        const QJsonValue value = input.value(QString::fromLatin1(key));
+        if (value.isUndefined() || value.isNull()) {
+            return true;
+        }
+        bool validInteger = false;
+        int parsedValue = 0;
+        if (value.isDouble()) {
+            const double number = value.toDouble();
+            validInteger = std::isfinite(number) &&
+                number >= minimum && number <= maximum && std::floor(number) == number;
+            if (validInteger) {
+                parsedValue = static_cast<int>(number);
+            }
+        } else if (value.isString()) {
+            parsedValue = value.toString().toInt(&validInteger);
+            validInteger = validInteger && parsedValue >= minimum && parsedValue <= maximum;
+        }
+        if (!validInteger) {
+            return false;
+        }
+        target = parsedValue;
+        return true;
+    };
+    int repeatCount = 1;
+    int level = 0;
+    int milestoneMonths = 0;
+    const bool hasMilestoneMonths = !input.value("milestoneMonths").isUndefined() &&
+        !input.value("milestoneMonths").isNull();
+    if (!readInteger("repeatCount", repeatCount, 1, 100000) ||
+        !readInteger("level", level, 0, 1000000) ||
+        !readInteger("milestoneMonths", milestoneMonths, 0, 1200)) {
+        reject(socket, 400, "invalid_chat_event_number");
+        return;
+    }
+    bool isGiftRedemption = false;
+    if (!readFlag("isGiftRedemption", isGiftRedemption)) {
+        reject(socket, 400, "invalid_chat_event_flag");
+        return;
+    }
+
+    if (type == "bot") {
+        platform = "jule";
+        authorName = "JULE";
+        isOwner = false;
+        isMod = true;
+        isMember = false;
+    }
+
+    const bool amountTriggersSuperchat = type == "chat" && amount.isValid() &&
+        (amountIsString ? !amount.toString().isEmpty() : amount.toDouble() > 0);
+    const bool giftLike = type == "gift" || type == "superchat" || amountTriggersSuperchat;
+    const bool resolvedSuperchat = type == "superchat" ||
+        (type == "gift" && giftType == "superchat") || amountTriggersSuperchat;
+    QString eventType = type;
+    QString eventMessage = message;
+    QVariant eventAmount = amount;
+    QVariant eventGiftType;
+    QVariant eventPurchaseAmount;
+    QVariant eventCoinValue;
+    const QVariant normalizedColor = colorInput.isEmpty()
+        ? QVariant()
+        : QVariant(colorInput);
+    QVariant eventGiftName;
+    QVariant eventGiftIcon;
+    QVariant eventGiftPictureUrl;
+    QVariant eventMemberTier;
+    QVariant eventMilestoneMonths;
+    if (giftLike) {
+        eventType = resolvedSuperchat ? "superchat" : "gift";
+        const QString resolvedGiftType = resolvedSuperchat ? "superchat" : "gift";
+        const double resolvedCoins = coinValue > 0
+            ? coinValue
+            : (!amountIsString && amount.isValid() && amount.toDouble() > 0
+                   ? amount.toDouble()
+                   : 50.0);
+        QString resolvedPurchaseAmount = purchaseAmount;
+        if (resolvedPurchaseAmount.isEmpty() && amountIsString) {
+            resolvedPurchaseAmount = amount.toString();
+        }
+        if (resolvedPurchaseAmount.isEmpty()) {
+            resolvedPurchaseAmount = QStringLiteral("%1 koin")
+                .arg(QString::number(resolvedCoins, 'g', 12));
+        }
+        const QString resolvedGiftName = giftName.isEmpty()
+            ? (resolvedSuperchat ? QStringLiteral("Super Chat") : QStringLiteral("Mawar"))
+            : giftName;
+        eventAmount = resolvedCoins;
+        eventGiftType = resolvedGiftType;
+        eventPurchaseAmount = resolvedPurchaseAmount;
+        eventCoinValue = resolvedCoins;
+        eventGiftName = resolvedGiftName;
+        eventGiftIcon = !giftIcon.isEmpty()
+            ? QVariant(giftIcon)
+            : (resolvedSuperchat ? QVariant(QStringLiteral("💬")) : QVariant());
+        eventGiftPictureUrl = giftPictureUrl.isEmpty()
+            ? QVariant()
+            : QVariant(giftPictureUrl);
+        if (!messageProvided || message.isEmpty()) {
+            eventMessage = resolvedSuperchat
+                ? QStringLiteral("mengirim Super Chat (%1)").arg(resolvedPurchaseAmount)
+                : QStringLiteral("mengirim %1!").arg(resolvedGiftName);
+        }
+    } else if (type == "member") {
+        eventMemberTier = memberTier.isEmpty()
+            ? QVariant(QStringLiteral("Channel Member"))
+            : QVariant(memberTier);
+        if (hasMilestoneMonths) {
+            eventMilestoneMonths = milestoneMonths;
+        }
+        isMember = true;
+        if (message.isEmpty()) {
+            eventMessage = QStringLiteral("bergabung sebagai %1 baru")
+                .arg(eventMemberTier.toString());
+        }
+    } else if (type == "follow") {
+        eventMessage = QStringLiteral("baru saja mem-follow live!");
+    }
+
+    const bool hasLevel = !input.value("level").isUndefined() &&
+        !input.value("level").isNull();
+    const QVariant levelValue = hasLevel ? QVariant(level) : QVariant();
+    const QString username = type == "bot"
+        ? QStringLiteral("jule_studio_bot")
+        : QString(authorName).toLower().replace(QRegularExpression("\\s+"), "_")
+            .remove(QRegularExpression("^@+"));
+    const QStringList palette = {
+        "#ef4444", "#f97316", "#f59e0b", "#10b981",
+        "#06b6d4", "#3b82f6", "#6366f1", "#8b5cf6",
+        "#ec4899", "#14b8a6", "#e11d48", "#0284c7"
+    };
+    quint32 colorHash = 0;
+    for (const QChar character : authorName) {
+        colorHash = character.unicode() + ((colorHash << 5) - colorHash);
+    }
+    const QString authorColor = type == "bot"
+        ? QStringLiteral("#ec4899")
+        : palette.at(static_cast<qsizetype>(colorHash % palette.size()));
+
+    QVariantList badges;
+    if (type == "bot") {
+        badges.push_back(QVariantMap{
+            {"type", "bot"}, {"label", "AI Co-Host"}, {"icon", "🤖"}, {"color", authorColor}
+        });
+    } else {
+        if (isOwner) {
+            badges.push_back(QVariantMap{
+                {"type", "owner"}, {"label", "Owner"}, {"icon", "👑"}, {"color", "#f59e0b"}
+            });
+        }
+        if (isMod) {
+            badges.push_back(QVariantMap{
+                {"type", "mod"}, {"label", "Mod"}, {"icon", "🛡️"}, {"color", "#3b82f6"}
+            });
+        }
+        if (isMember) {
+            badges.push_back(QVariantMap{
+                {"type", "member"}, {"label", "Member"}, {"icon", "⭐"}, {"color", "#10b981"}
+            });
+        }
+    }
+
+    QVariant channelId;
+    if (platform == "youtube" && (giftLike || type == "member")) {
+        channelId = "UC-" + username;
+    }
+    const qint64 timestamp = QDateTime::currentMSecsSinceEpoch();
+    const QVariantMap item = {
+        {"id", "msg-" + QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {"platform", platform},
+        {"type", eventType},
+        {"author", QVariantMap{
+            {"name", authorName},
+            {"username", username},
+            {"channelId", channelId},
+            {"uniqueId", username},
+            {"avatar", QVariant()},
+            {"color", authorColor},
+            {"isOwner", isOwner},
+            {"isAdmin", isMod},
+            {"isModerator", isMod},
+            {"isMember", isMember},
+            {"level", levelValue},
+            {"badges", badges}
+        }},
+        {"message", eventMessage},
+        {"amount", eventAmount},
+        {"giftType", eventGiftType},
+        {"purchaseAmount", eventPurchaseAmount},
+        {"coinValue", eventCoinValue},
+        {"currency", QVariant()},
+        {"numericAmount", QVariant()},
+        {"color", normalizedColor},
+        {"giftName", eventGiftName},
+        {"giftIcon", eventGiftIcon},
+        {"giftPictureUrl", eventGiftPictureUrl},
+        {"likeCount", QVariant()},
+        {"totalLikes", QVariant()},
+        {"shareType", QVariant()},
+        {"memberTier", eventMemberTier},
+        {"milestoneMonths", eventMilestoneMonths},
+        {"isGiftRedemption", isGiftRedemption},
+        {"repeatCount", repeatCount},
+        {"timestamp", timestamp},
+        {"isBot", type == "bot" || platform == "jule"}
+    };
+
+    if (chatMessages_.size() == kMaximumChatMessages) {
+        chatMessages_.remove(0);
+    }
+    chatMessages_.push_back(item);
+    publishChatEvent("message", item);
+    QVariantMap response = {
+        {"success", true},
+        {"message", botRoute
+             ? "Pesan simulasi diterbitkan ke overlay; pemrosesan perintah bot belum tersedia."
+             : "Pesan simulasi berhasil dikirim ke live chat overlay!"},
+        {"item", item}
+    };
+    if (botRoute) {
+        response.insert("botProcessed", false);
+    }
+    respondJson(socket, 200, response);
+}
+
+QVariantList LocalCompatibilityServer::recentChatMessages(int limit) const
+{
+    const int count = std::min(
+        static_cast<int>(chatMessages_.size()),
+        std::clamp(limit, 1, kMaximumChatMessages));
+    QVariantList messages;
+    messages.reserve(count);
+    const int first = chatMessages_.size() - count;
+    for (int index = first; index < static_cast<int>(chatMessages_.size()); ++index) {
+        messages.push_back(chatMessages_[index]);
+    }
+    return messages;
+}
+
+void LocalCompatibilityServer::publishChatEvent(
+    const QByteArray &eventName,
+    const QVariantMap &payload)
+{
+    const auto clients = chatEventStreams_.values();
+    for (QTcpSocket *socket : clients) {
+        if (!socket || socket->state() != QAbstractSocket::ConnectedState) {
+            chatEventStreams_.remove(socket);
+            continue;
+        }
+        if (socket->bytesToWrite() > kMaximumQueuedSseBytes) {
+            socket->disconnectFromHost();
+            continue;
+        }
+        sendSse(socket, eventName, payload);
+    }
+}
+
+void LocalCompatibilityServer::openChatEventStream(QTcpSocket *socket)
+{
+    if (chatEventStreams_.size() >= kMaximumEventStreams) {
+        respondJson(socket, 503, {
+            {"success", false},
+            {"reason", "too_many_chat_event_streams"}
+        });
+        return;
+    }
+
+    const QVariantMap initialPayload = {
+        {"type", "init"},
+        {"messages", recentChatMessages(30)},
+        {"serverTime", QDateTime::currentMSecsSinceEpoch()}
+    };
+    chatEventStreams_.insert(socket);
+    socket->write(
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/event-stream; charset=utf-8\r\n"
+        "Cache-Control: no-cache, no-transform\r\n"
+        "Connection: keep-alive\r\n"
+        "X-Accel-Buffering: no\r\n"
+        "X-Content-Type-Options: nosniff\r\n\r\n");
+    socket->flush();
+    sendSse(socket, "init", initialPayload);
+}
+
+void LocalCompatibilityServer::serveConfig(
+    QTcpSocket *socket,
+    const QByteArray &body,
+    bool readOnly,
+    bool headOnly)
+{
+    if (!settingsStore_ || !settings_) {
+        respondJson(socket, 503, {
+            {"success", false},
+            {"reason", "settings_unavailable"}
+        }, headOnly);
+        return;
+    }
+
+    const bool secureStorageAvailable =
+        credentialStore_ && credentialStore_->isAvailable();
+    const auto publicConfig = [this, secureStorageAvailable] {
+        const QString maskedCredential = QStringLiteral("••••••••");
+        const bool geminiKeySet = secureStorageAvailable &&
+            credentialStore_->read(CredentialId::GeminiApiKey).has_value();
+        const bool deepgramKeySet = secureStorageAvailable &&
+            credentialStore_->read(CredentialId::DeepgramApiKey).has_value();
+        const bool tiktokKeySet = secureStorageAvailable &&
+            credentialStore_->read(CredentialId::TikTokApiKey).has_value();
+        return QVariantMap{
+            {"secureStorageAvailable", secureStorageAvailable},
+            {"geminiKey", geminiKeySet ? maskedCredential : ""},
+            {"geminiApiKey", geminiKeySet ? maskedCredential : ""},
+            {"geminiKeySet", geminiKeySet},
+            {"geminiMasked", geminiKeySet ? maskedCredential : ""},
+            {"deepgramApiKey", deepgramKeySet ? maskedCredential : ""},
+            {"deepgramApiKeySet", deepgramKeySet},
+            {"tiktokApiKey", tiktokKeySet ? maskedCredential : ""},
+            {"tiktokApiKeySet", tiktokKeySet},
+            {"ytChannelLiveId", settings_->ytChannelLiveId},
+            {"ytChannelLiveOwner", settings_->ytChannelLiveOwner},
+            {"channelId", settings_->ytChannelLiveId},
+            {"ytChannelId", settings_->ytChannelLiveId},
+            {"ytTargetGoal", QString::number(settings_->ytTargetGoal)},
+            {"tiktokUsername", settings_->tiktokUsername},
+            {"model", settings_->geminiModel},
+            {"geminiModel", settings_->geminiModel},
+            {"aiChatResponsesEnabled", settings_->aiChatResponsesEnabled},
+            {"geminiTtsVoice", settings_->geminiTtsVoice},
+            {"voiceSpeed", settings_->voiceSpeed}
+        };
+    };
+
+    if (readOnly) {
+        try {
+            respondJson(socket, 200, publicConfig(), headOnly);
+        } catch (const std::exception &) {
+            reject(socket, 503, "secure_storage_read_failed");
+        }
+        return;
+    }
+
+    const QJsonDocument document = QJsonDocument::fromJson(body);
+    if (!document.isObject()) {
+        reject(socket, 400, "invalid_json");
+        return;
+    }
+    const QJsonObject input = document.object();
+    const QStringList allowedKeys = {
+        "tiktokUsername", "tiktokUser",
+        "ytChannelLiveId", "channelId", "ytChannelId",
+        "ytChannelLiveOwner", "ytOwnerId", "ytTargetGoal",
+        "aiChatResponsesEnabled", "model", "geminiModel",
+        "geminiTtsVoice", "voiceSpeed",
+        "geminiApiKey", "geminiKey", "deepgramApiKey", "tiktokApiKey",
+        "clearDeepgramApiKey"
+    };
+    for (const QString &key : input.keys()) {
+        if (!allowedKeys.contains(key)) {
+            reject(socket, 400, "unsupported_config_field");
+            return;
+        }
+    }
+
+    QVector<CredentialChange> credentialChanges;
+    const auto isMaskedCredential = [](const QString &value) {
+        return value.contains(QStringLiteral("••••")) ||
+            value == QStringLiteral("...") ||
+            value == QStringLiteral("Terpasang");
+    };
+    const auto collectCredential = [&input, &credentialChanges, &isMaskedCredential](
+        const QStringList &keys,
+        CredentialId id) {
+        bool found = false;
+        QString selected;
+        for (const QString &key : keys) {
+            const QJsonValue value = input.value(key);
+            if (value.isUndefined()) {
+                continue;
+            }
+            if (!value.isString()) {
+                return false;
+            }
+            const QString candidate = value.toString().trimmed();
+            if (found && selected != candidate) {
+                return false;
+            }
+            selected = candidate;
+            found = true;
+        }
+        for (const QChar character : selected) {
+            if (character.isNull() || character.category() == QChar::Other_Control) {
+                return false;
+            }
+        }
+        if (!found || selected.isEmpty() ||
+            isMaskedCredential(selected)) {
+            return true;
+        }
+        if (selected.toUtf8().size() > CredentialStore::MaximumCredentialBytes) {
+            return false;
+        }
+        credentialChanges.push_back({id, selected});
+        return true;
+    };
+    if (!collectCredential(
+            {"geminiApiKey", "geminiKey"}, CredentialId::GeminiApiKey) ||
+        !collectCredential(
+            {"deepgramApiKey"}, CredentialId::DeepgramApiKey) ||
+        !collectCredential(
+            {"tiktokApiKey"}, CredentialId::TikTokApiKey)) {
+        reject(socket, 400, "invalid_or_conflicting_credential_field");
+        return;
+    }
+
+    const QJsonValue clearDeepgram = input.value("clearDeepgramApiKey");
+    if (!clearDeepgram.isUndefined() && !clearDeepgram.isBool()) {
+        reject(socket, 400, "invalid_credential_field");
+        return;
+    }
+    if (clearDeepgram.toBool()) {
+        for (const CredentialChange &change : credentialChanges) {
+            if (change.id == CredentialId::DeepgramApiKey) {
+                reject(socket, 400, "conflicting_credential_update");
+                return;
+            }
+        }
+        credentialChanges.push_back({CredentialId::DeepgramApiKey, std::nullopt});
+    }
+    if (!credentialChanges.isEmpty() &&
+        (!credentialStore_ || !credentialStore_->isAvailable())) {
+        reject(socket, 503, "secure_storage_unavailable");
+        return;
+    }
+
+    AppSettings updated = *settings_;
+    const auto updateString = [&input](const QStringList &keys, QString &target) {
+        bool found = false;
+        QString selected;
+        for (const QString &key : keys) {
+            const QJsonValue value = input.value(key);
+            if (value.isUndefined()) {
+                continue;
+            }
+            if (!value.isString()) {
+                return false;
+            }
+            const QString candidate = value.toString().trimmed();
+            if (found && selected != candidate) {
+                return false;
+            }
+            selected = candidate;
+            found = true;
+        }
+        if (found) {
+            target = selected;
+        }
+        return true;
+    };
+
+    if (!updateString({"tiktokUsername", "tiktokUser"}, updated.tiktokUsername) ||
+        !updateString({"ytChannelLiveId", "channelId", "ytChannelId"},
+                      updated.ytChannelLiveId) ||
+        !updateString({"ytChannelLiveOwner", "ytOwnerId"},
+                      updated.ytChannelLiveOwner) ||
+        !updateString({"model", "geminiModel"}, updated.geminiModel) ||
+        !updateString({"geminiTtsVoice"}, updated.geminiTtsVoice) ||
+        !updateString({"voiceSpeed"}, updated.voiceSpeed)) {
+        reject(socket, 400, "invalid_or_conflicting_config_field");
+        return;
+    }
+
+    const QJsonValue goalValue = input.value("ytTargetGoal");
+    if (!goalValue.isUndefined()) {
+        bool validGoal = false;
+        int goal = 0;
+        if (goalValue.isString()) {
+            goal = goalValue.toString().toInt(&validGoal);
+        } else if (goalValue.isDouble()) {
+            const double number = goalValue.toDouble();
+            validGoal = std::isfinite(number) &&
+                number >= 0 &&
+                number <= std::numeric_limits<int>::max() &&
+                std::floor(number) == number;
+            if (validGoal) {
+                goal = static_cast<int>(number);
+            }
+        }
+        if (!validGoal) {
+            reject(socket, 400, "invalid_yt_target_goal");
+            return;
+        }
+        updated.ytTargetGoal = goal;
+    }
+
+    const QJsonValue aiEnabled = input.value("aiChatResponsesEnabled");
+    if (!aiEnabled.isUndefined() && !aiEnabled.isBool()) {
+        reject(socket, 400, "invalid_ai_chat_setting");
+        return;
+    }
+    if (aiEnabled.isBool()) {
+        updated.aiChatResponsesEnabled = aiEnabled.toBool();
+    }
+
+    try {
+        settingsStore_->validate(updated);
+    } catch (const std::exception &) {
+        reject(socket, 400, "invalid_config");
+        return;
+    }
+
+    QVector<CredentialChange> previousCredentials;
+    if (!credentialChanges.isEmpty()) {
+        try {
+            previousCredentials = credentialStore_->applyChanges(credentialChanges);
+        } catch (const std::exception &) {
+            reject(socket, 503, "secure_storage_write_failed");
+            return;
+        }
+    }
+
+    try {
+        settingsStore_->save(updated);
+    } catch (const std::exception &) {
+        if (!previousCredentials.isEmpty()) {
+            try {
+                credentialStore_->applyChanges(previousCredentials);
+            } catch (const std::exception &) {
+                reject(socket, 500, "credential_rollback_failed");
+                return;
+            }
+        }
+        reject(socket, 500, "settings_save_failed");
+        return;
+    }
+
+    *settings_ = updated;
+    if (settingsUpdated_) {
+        settingsUpdated_(updated);
+    }
+    try {
+        respondJson(socket, 200, {
+            {"success", true},
+            {"accountSynced", false},
+            {"message", "Pengaturan tersimpan lokal; credential disimpan OS-backed."},
+            {"config", publicConfig()}
+        });
+    } catch (const std::exception &) {
+        reject(socket, 503, "secure_storage_read_failed");
+    }
+}
+
+void LocalCompatibilityServer::openEventStream(QTcpSocket *socket, const QUrl &url)
+{
+    const QStringList topics = QUrlQuery(url).queryItemValue("topics").split(
+        QLatin1Char(','), Qt::SkipEmptyParts);
+    if (!topics.contains("overlay")) {
+        respondJson(socket, 400, {
+            {"success", false},
+            {"reason", "overlay_topic_required"}
+        });
+        return;
+    }
+    if (eventStreams_.size() >= kMaximumEventStreams) {
+        respondJson(socket, 503, {
+            {"success", false},
+            {"reason", "too_many_event_streams"}
+        });
+        return;
+    }
+
+    QVariantMap state;
+    try {
+        state = currentOverlayState();
+    } catch (const std::exception &) {
+        reject(socket, 503, "labirin_history_unavailable");
+        return;
+    }
+
+    eventStreams_.insert(socket);
+    socket->write(
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/event-stream; charset=utf-8\r\n"
+        "Cache-Control: no-cache, no-store\r\n"
+        "Connection: keep-alive\r\n"
+        "X-Content-Type-Options: nosniff\r\n\r\n");
+    socket->flush();
+
+    sendSse(socket, "monitor.snapshot", {
+        {"event", "monitor.snapshot"},
+        {"data", QVariantMap{{"overlay", state}}},
+        {"seq", static_cast<qint64>(++eventSequence_)}
+    });
+}
+
+QVariantMap LocalCompatibilityServer::currentOverlayState() const
+{
+    QVariantMap state = gameEngine_.publicState();
+    if (historyStore_) {
+        state.insert("allTimeLeaderboard", historyStore_->leaderboard(10));
+    }
+    return state;
+}
+
+void LocalCompatibilityServer::publishOverlayState()
+{
+    if (eventStreams_.isEmpty()) {
+        return;
+    }
+
+    QVariantMap state;
+    try {
+        state = currentOverlayState();
+    } catch (const std::exception &) {
+        const auto clients = eventStreams_.values();
+        eventStreams_.clear();
+        for (QTcpSocket *socket : clients) {
+            if (socket && socket->state() == QAbstractSocket::ConnectedState) {
+                sendSse(socket, "monitor.error", {
+                    {"event", "monitor.error"},
+                    {"data", QVariantMap{{"reason", "labirin_history_unavailable"}}},
+                    {"seq", static_cast<qint64>(++eventSequence_)}
+                });
+                socket->disconnectFromHost();
+            }
+        }
+        return;
+    }
+
+    const QVariantMap packet = {
+        {"event", "monitor.overlay"},
+        {"data", state},
+        {"seq", static_cast<qint64>(++eventSequence_)}
+    };
+    const auto clients = eventStreams_.values();
+    for (QTcpSocket *socket : clients) {
+        if (!socket || socket->state() != QAbstractSocket::ConnectedState) {
+            eventStreams_.remove(socket);
+            continue;
+        }
+        if (socket->bytesToWrite() > kMaximumQueuedSseBytes) {
+            socket->disconnectFromHost();
+            continue;
+        }
+        sendSse(socket, "monitor.overlay", packet);
+    }
+}
+
+void LocalCompatibilityServer::sendHeartbeat()
+{
+    QSet<QTcpSocket *> activeStreams = eventStreams_;
+    activeStreams.unite(chatEventStreams_);
+    const auto clients = activeStreams.values();
+    for (QTcpSocket *socket : clients) {
+        if (socket && socket->state() == QAbstractSocket::ConnectedState) {
+            socket->write(": keep-alive\n\n");
+        } else {
+            eventStreams_.remove(socket);
+            chatEventStreams_.remove(socket);
+        }
+    }
+}
+
+void LocalCompatibilityServer::sendSse(
+    QTcpSocket *socket,
+    const QByteArray &eventName,
+    const QVariantMap &packet)
+{
+    const QByteArray json = QJsonDocument::fromVariant(QVariant(packet))
+        .toJson(QJsonDocument::Compact);
+    socket->write("event: " + eventName + "\ndata: " + json + "\n\n");
+    socket->flush();
+}
+
+void LocalCompatibilityServer::respond(
+    QTcpSocket *socket,
+    int statusCode,
+    const QByteArray &contentType,
+    const QByteArray &body,
+    bool headOnly)
+{
+    if (!socket || socket->state() != QAbstractSocket::ConnectedState) {
+        return;
+    }
+
+    QByteArray response = "HTTP/1.1 " + QByteArray::number(statusCode) + " " +
+        reasonPhrase(statusCode) + "\r\n";
+    response += "Content-Type: " + contentType + "\r\n";
+    response += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
+    response += "Cache-Control: no-store\r\n";
+    response += "X-Content-Type-Options: nosniff\r\n";
+    response += "Connection: close\r\n\r\n";
+    if (!headOnly) {
+        response += body;
+    }
+    socket->write(response);
+    socket->disconnectFromHost();
+}
+
+void LocalCompatibilityServer::respondJson(
+    QTcpSocket *socket,
+    int statusCode,
+    const QVariantMap &payload,
+    bool headOnly)
+{
+    const QByteArray body = QJsonDocument::fromVariant(QVariant(payload))
+        .toJson(QJsonDocument::Compact);
+    respond(socket, statusCode, "application/json; charset=utf-8", body, headOnly);
+}
+
+void LocalCompatibilityServer::reject(
+    QTcpSocket *socket,
+    int statusCode,
+    const QString &reason)
+{
+    respondJson(socket, statusCode, {
+        {"success", false},
+        {"reason", reason}
+    });
+}
+
+} // namespace jule

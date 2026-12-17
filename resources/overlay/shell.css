@@ -1,0 +1,136 @@
+html,
+body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    background: transparent !important;
+}
+
+#app {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 1;
+    transition: opacity 180ms ease;
+}
+
+#app.is-transitioning {
+    opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #app {
+        transition: none;
+    }
+}
+
+#root {
+    position: fixed;
+    z-index: 10000;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    pointer-events: none;
+}
+
+#root[hidden] {
+    display: none;
+}
+
+#chat-root {
+    position: fixed;
+    z-index: 10001;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    pointer-events: none;
+}
+
+#chat-root[hidden] {
+    display: none;
+}
+
+#media-share-overlay {
+    position: fixed;
+    z-index: 10002;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    pointer-events: none;
+}
+
+#media-share-overlay[hidden] {
+    display: none;
+}
+
+#media-share-overlay > #ms-root {
+    width: 100%;
+    height: 100%;
+}
+
+body[data-overlay-theme="neon"] {
+    --jule-overlay-accent: #25f4ee;
+    --jule-overlay-glow: 0 0 18px rgba(37, 244, 238, 0.28);
+}
+
+body[data-overlay-theme="neon"] #app {
+    filter: drop-shadow(var(--jule-overlay-glow));
+}
+
+body[data-overlay-theme="minimal"] {
+    --jule-overlay-accent: #ffffff;
+    --jule-overlay-glow: none;
+}
+
+body[data-overlay-theme="default"] {
+    --jule-overlay-accent: #fe2c55;
+    --jule-overlay-glow: none;
+}
+
+body[data-overlay-animation="reduced"] *,
+body[data-overlay-animation="reduced"] *::before,
+body[data-overlay-animation="reduced"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+}
+
+body[data-overlay-animation="off"] *,
+body[data-overlay-animation="off"] *::before,
+body[data-overlay-animation="off"] *::after {
+    animation: none !important;
+    transition: none !important;
+}
+
+body[data-performance-mode="low"] #app *,
+body[data-performance-mode="low"] #app *::before,
+body[data-performance-mode="low"] #app *::after,
+body[data-performance-mode="low"] #interaction-war-widget *,
+body[data-performance-mode="low"] #throwables-widget * {
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+}
+
+body[data-performance-mode="ultra-low"] #app *,
+body[data-performance-mode="ultra-low"] #app *::before,
+body[data-performance-mode="ultra-low"] #app *::after,
+body[data-performance-mode="ultra-low"] #interaction-war-widget *,
+body[data-performance-mode="ultra-low"] #interaction-war-widget *::before,
+body[data-performance-mode="ultra-low"] #interaction-war-widget *::after,
+body[data-performance-mode="ultra-low"] #throwables-widget *,
+body[data-performance-mode="ultra-low"] #throwables-widget *::before,
+body[data-performance-mode="ultra-low"] #throwables-widget *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    backdrop-filter: none !important;
+    filter: none !important;
+}

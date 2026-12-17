@@ -1,0 +1,62 @@
+name: Native Windows
+
+on:
+  push:
+    paths:
+      - "CMakeLists.txt"
+      - "README.md"
+      - "MIGRATION_PLAN.md"
+      - ".gitignore"
+      - "src/**"
+      - "tests/**"
+      - "resources/overlay/**"
+      - ".github/workflows/native-windows.yml"
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "README.md"
+      - "MIGRATION_PLAN.md"
+      - ".gitignore"
+      - "src/**"
+      - "tests/**"
+      - "resources/overlay/**"
+      - ".github/workflows/native-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DBUILD_TESTING=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Stage application
+        run: |
+          cmake --install build --config Release --prefix package
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --compiler-runtime --dir package package\JuleStudioNative.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JULE-STUDIO-Native-Windows
+          path: package/
+          if-no-files-found: error

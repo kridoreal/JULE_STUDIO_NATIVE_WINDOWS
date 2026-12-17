@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <defs><linearGradient id="petal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff4fa"/><stop offset="1" stop-color="#ff6fb1"/></linearGradient></defs>
+  <path d="M50 54c-8 13-7 24-1 35m1-13c-10-9-19-8-25-3 9 1 14 4 18 11m9-14c8-10 17-10 24-5-9 2-15 5-19 12" fill="none" stroke="#69ce83" stroke-linecap="round" stroke-width="5"/>
+  <g fill="url(#petal)" stroke="#fff" stroke-width="2">
+    <ellipse cx="48" cy="24" rx="10" ry="17"/><ellipse cx="48" cy="24" rx="10" ry="17" transform="rotate(60 48 42)"/><ellipse cx="48" cy="24" rx="10" ry="17" transform="rotate(120 48 42)"/><ellipse cx="48" cy="24" rx="10" ry="17" transform="rotate(180 48 42)"/><ellipse cx="48" cy="24" rx="10" ry="17" transform="rotate(240 48 42)"/><ellipse cx="48" cy="24" rx="10" ry="17" transform="rotate(300 48 42)"/>
+  </g>
+  <circle cx="48" cy="42" r="9" fill="#ffd765" stroke="#fff5bd" stroke-width="3"/>
+  <path d="m16 21-7-7m70 7 7-7M10 49H2m82 0h10" stroke="#fff2fa" stroke-linecap="round" stroke-width="4"/>
+</svg>

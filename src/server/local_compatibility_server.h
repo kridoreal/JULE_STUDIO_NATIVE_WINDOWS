@@ -1,0 +1,107 @@
+#pragma once
+
+#include "credential_store.h"
+#include "games/labirin/labirin_game_engine.h"
+#include "games/labirin/labirin_history_store.h"
+#include "settings_store.h"
+
+#include <QHash>
+#include <QObject>
+#include <QSet>
+#include <QTcpServer>
+#include <QTimer>
+#include <QVector>
+
+#include <functional>
+
+class QTcpSocket;
+class QUrl;
+
+namespace jule {
+
+class LocalCompatibilityServer final : public QObject
+{
+public:
+    LocalCompatibilityServer(
+        labirin::LabirinGameEngine &gameEngine,
+        QString overlayRoot,
+        labirin::LabirinHistoryStore *historyStore = nullptr,
+        SettingsStore *settingsStore = nullptr,
+        AppSettings *settings = nullptr,
+        std::function<void(const AppSettings &)> settingsUpdated = {},
+        QObject *parent = nullptr);
+    ~LocalCompatibilityServer() override;
+
+    bool listen(quint16 port = 0);
+    void close();
+    bool isListening() const;
+    quint16 port() const;
+    QString errorString() const;
+    void setCredentialStore(CredentialStore *credentialStore);
+
+private:
+    struct HttpRequest
+    {
+        QByteArray method;
+        QByteArray target;
+        QByteArray version;
+        QHash<QByteArray, QByteArray> headers;
+        QByteArray body;
+    };
+
+    void acceptConnections();
+    void receiveRequest(QTcpSocket *socket);
+    void dispatch(QTcpSocket *socket, const HttpRequest &request);
+    bool parseRequest(const QByteArray &buffer, HttpRequest &request, int &requiredBytes);
+    bool validateHost(const HttpRequest &request) const;
+    bool validateOrigin(const HttpRequest &request) const;
+    void serveStaticFile(QTcpSocket *socket, const HttpRequest &request, const QString &path);
+    void serveConfig(
+        QTcpSocket *socket,
+        const QByteArray &body,
+        bool readOnly,
+        bool headOnly = false);
+    void serveChatSimulation(
+        QTcpSocket *socket,
+        const QByteArray &body,
+        bool botRoute = false);
+    void serveLabirinAction(QTcpSocket *socket, const QByteArray &body);
+    void openChatEventStream(QTcpSocket *socket);
+    QVariantList recentChatMessages(int limit) const;
+    void publishChatEvent(const QByteArray &eventName, const QVariantMap &payload);
+    void openEventStream(QTcpSocket *socket, const QUrl &url);
+    QVariantMap currentOverlayState() const;
+    void publishOverlayState();
+    void sendHeartbeat();
+    void sendSse(QTcpSocket *socket, const QByteArray &eventName, const QVariantMap &packet);
+    void respond(
+        QTcpSocket *socket,
+        int statusCode,
+        const QByteArray &contentType,
+        const QByteArray &body,
+        bool headOnly = false);
+    void respondJson(
+        QTcpSocket *socket,
+        int statusCode,
+        const QVariantMap &payload,
+        bool headOnly = false);
+    void reject(QTcpSocket *socket, int statusCode, const QString &reason);
+
+    labirin::LabirinGameEngine &gameEngine_;
+    labirin::LabirinHistoryStore *historyStore_ = nullptr;
+    SettingsStore *settingsStore_ = nullptr;
+    CredentialStore *credentialStore_ = nullptr;
+    AppSettings *settings_ = nullptr;
+    std::function<void(const AppSettings &)> settingsUpdated_;
+    QString overlayRoot_;
+    QTcpServer server_;
+    QTimer heartbeatTimer_;
+    QHash<QTcpSocket *, QByteArray> requestBuffers_;
+    QSet<QTcpSocket *> eventStreams_;
+    QSet<QTcpSocket *> chatEventStreams_;
+    QVector<QVariantMap> chatMessages_;
+    quint64 eventSequence_ = 0;
+    QString errorString_;
+};
+
+} // namespace jule
