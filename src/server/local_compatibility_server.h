@@ -81,6 +81,9 @@ private:
         QTcpSocket *socket,
         const QByteArray &body,
         bool botRoute = false);
+    void serveLiveState(
+        QTcpSocket *socket,
+        bool headOnly);
     void applyLabirinPointReward(const QVariantMap &reward);
     void applyLabirinPointRewardsBatch(const QVariantList &rewards);
     void applySiapaPointReward(const QVariantMap &reward);

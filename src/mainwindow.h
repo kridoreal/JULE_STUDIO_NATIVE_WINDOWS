@@ -54,6 +54,8 @@ private:
         const QStringList &details,
         bool readyPage = false);
     QWidget *createSettingsPage();
+    QWidget *createLivePage();
+    QWidget *createTtsPage();
     QWidget *createGamesPage();
     QWidget *createSiapaPage();
     QWidget *createQuizPage();

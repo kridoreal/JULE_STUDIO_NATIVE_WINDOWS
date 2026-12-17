@@ -16,6 +16,7 @@ public:
 
     bool start(const QString &platform, const QString &target);
     void stop();
+    bool isRunning() const;
 
 signals:
     void eventReceived(const QString &type, const QVariantMap &payload);

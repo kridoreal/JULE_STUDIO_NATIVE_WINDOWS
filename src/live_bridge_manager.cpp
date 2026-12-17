@@ -73,6 +73,11 @@ void LiveBridgeManager::stop()
     outputBuffer_.clear();
 }
 
+bool LiveBridgeManager::isRunning() const
+{
+    return process_ && process_->state() != QProcess::NotRunning;
+}
+
 void LiveBridgeManager::processOutput()
 {
     if (!process_) return;

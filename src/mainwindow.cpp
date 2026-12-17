@@ -115,6 +115,7 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         tr("Games & Commands"),
         tr("Siapa"),
         tr("Tebak Kata"),
+        tr("TTS"),
         tr("Voting"),
         tr("Media Share"),
         tr("Throwables"),
@@ -133,16 +134,11 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
             tr("Server overlay, Labirin, Siapa, Quiz, Voting, dan SSE aktif bila URL tampil di status bar.")
         },
         true));
-    pages_->addWidget(createPage(
-        tr("Live & Platform"),
-        tr("Koneksi TikTok/YouTube dan event chat belum dipindahkan."),
-        {
-            tr("Connector native harus lulus proof-of-concept sebelum runtime lama dihapus."),
-            tr("Kontrak status, reconnect, normalisasi event, SSE, dan WebSocket perlu dipertahankan.")
-        }));
+    pages_->addWidget(createLivePage());
     pages_->addWidget(createGamesPage());
     pages_->addWidget(createSiapaPage());
     pages_->addWidget(createQuizPage());
+    pages_->addWidget(createTtsPage());
     pages_->addWidget(createVotingPage());
     pages_->addWidget(createMediaSharePage());
     pages_->addWidget(createThrowablesPage());
@@ -282,6 +278,182 @@ void MainWindow::closeEvent(QCloseEvent *event)
     }
 
     QMainWindow::closeEvent(event);
+}
+
+QWidget *MainWindow::createLivePage()
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 28, 36, 24);
+    layout->setSpacing(12);
+
+    auto *heading = new QLabel(tr("Live & Platform"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(22);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+    layout->addWidget(new QLabel(
+        tr("Hubungkan live TikTok atau YouTube melalui sidecar Node lokal."),
+        page));
+
+    auto *platform = new QComboBox(page);
+    platform->addItem(tr("TikTok"), "tiktok");
+    platform->addItem(tr("YouTube"), "youtube");
+    auto *target = new QLineEdit(page);
+    target->setText(settings_.tiktokUsername);
+    target->setPlaceholderText(tr("Username TikTok atau URL/Video ID YouTube"));
+    auto *status = new QLabel(tr("Live bridge belum dimulai."), page);
+    status->setWordWrap(true);
+    auto *start = new QPushButton(tr("Mulai live"), page);
+    auto *stop = new QPushButton(tr("Hentikan live"), page);
+    stop->setEnabled(false);
+
+    auto *form = new QFormLayout();
+    form->addRow(tr("Platform"), platform);
+    form->addRow(tr("Target"), target);
+    layout->addLayout(form);
+    auto *buttons = new QHBoxLayout();
+    buttons->addWidget(start);
+    buttons->addWidget(stop);
+    buttons->addStretch(1);
+    layout->addLayout(buttons);
+    layout->addWidget(status);
+    layout->addStretch(1);
+
+    connect(platform, &QComboBox::currentIndexChanged, this,
+            [platform, target, &settings = settings_](int) {
+        if (platform->currentData().toString() == "tiktok") {
+            target->setText(settings.tiktokUsername);
+        } else {
+            target->setText(settings.ytChannelLiveId);
+        }
+    });
+
+    const auto postLive = [this, status, stop, start](const QString &path,
+                                                       const QByteArray &body) {
+        QNetworkRequest request(
+            QUrl(QStringLiteral("http://127.0.0.1:%1").arg(localServer_.port()) + path));
+        request.setHeader(QNetworkRequest::ContentTypeHeader,
+                          QStringLiteral("application/json"));
+        QNetworkReply *reply = networkAccessManager_->post(request, body);
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, status, stop, start, path] {
+            const QJsonObject payload =
+                QJsonDocument::fromJson(reply->readAll()).object();
+            status->setText(payload.value("message").toString(
+                payload.value("success").toBool()
+                    ? tr("Live bridge berjalan.")
+                    : tr("Live bridge gagal.")));
+            const bool running = path == "/api/live/start"
+                ? payload.value("success").toBool()
+                : false;
+            start->setEnabled(!running);
+            stop->setEnabled(running);
+            reply->deleteLater();
+        });
+    };
+
+    connect(start, &QPushButton::clicked, this,
+            [platform, target, postLive] {
+        const QString selected = platform->currentData().toString();
+        const QJsonObject body = selected == "tiktok"
+            ? QJsonObject{{"platform", "tiktok"},
+                          {"username", target->text().trimmed()}}
+            : QJsonObject{{"platform", "youtube"},
+                          {"live", target->text().trimmed()}};
+        postLive("/api/live/start", QJsonDocument(body).toJson(
+                                        QJsonDocument::Compact));
+    });
+    connect(stop, &QPushButton::clicked, this,
+            [postLive] {
+        postLive("/api/live/stop", "{}");
+    });
+    return page;
+}
+
+QWidget *MainWindow::createTtsPage()
+{
+    auto *page = new QWidget(pages_);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(36, 28, 36, 24);
+    layout->setSpacing(12);
+
+    auto *heading = new QLabel(tr("TTS — Tebak Kata"), page);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(22);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    layout->addWidget(heading);
+
+    auto *theme = new QComboBox(page);
+    theme->addItems({
+        tr("makanan indonesia"), tr("dunia anime"),
+        tr("hewan langka"), tr("teknologi masa depan")
+    });
+    auto *status = new QLabel(tr("TTS belum dimulai."), page);
+    status->setWordWrap(true);
+    auto *preview = new QPlainTextEdit(page);
+    preview->setReadOnly(true);
+    preview->setPlaceholderText(tr("State ronde dan leaderboard akan tampil di sini."));
+
+    auto *form = new QFormLayout();
+    form->addRow(tr("Tema"), theme);
+    layout->addLayout(form);
+    auto *buttons = new QHBoxLayout();
+    auto *start = new QPushButton(tr("Mulai"), page);
+    auto *pause = new QPushButton(tr("Jeda"), page);
+    auto *resume = new QPushButton(tr("Lanjut"), page);
+    auto *next = new QPushButton(tr("Ronde berikut"), page);
+    auto *stop = new QPushButton(tr("Hentikan"), page);
+    buttons->addWidget(start);
+    buttons->addWidget(pause);
+    buttons->addWidget(resume);
+    buttons->addWidget(next);
+    buttons->addWidget(stop);
+    buttons->addStretch(1);
+    layout->addLayout(buttons);
+    layout->addWidget(status);
+    layout->addWidget(preview, 1);
+
+    const auto action = [this, status, preview](const QString &name,
+                                                 const QJsonObject &extra) {
+        QJsonObject body{{"action", name}};
+        for (const QString &key : extra.keys()) {
+            body.insert(key, extra.value(key));
+        }
+        QNetworkRequest request(
+            QUrl(QStringLiteral("http://127.0.0.1:%1/api/tts/action")
+                     .arg(localServer_.port())));
+        request.setHeader(QNetworkRequest::ContentTypeHeader,
+                          QStringLiteral("application/json"));
+        QNetworkReply *reply = networkAccessManager_->post(
+            request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this,
+                [reply, status, preview] {
+            const QJsonObject payload =
+                QJsonDocument::fromJson(reply->readAll()).object();
+            status->setText(payload.value("message").toString(
+                payload.value("success").toBool()
+                    ? tr("Aksi TTS berhasil.")
+                    : tr("Aksi TTS gagal.")));
+            preview->setPlainText(QString::fromUtf8(
+                QJsonDocument(payload.value("state").toObject())
+                    .toJson(QJsonDocument::Indented)));
+            reply->deleteLater();
+        });
+    };
+    connect(start, &QPushButton::clicked, this,
+            [action, theme] { action("start", {{"theme", theme->currentText()}}); });
+    connect(pause, &QPushButton::clicked, this,
+            [action] { action("pause", {}); });
+    connect(resume, &QPushButton::clicked, this,
+            [action] { action("resume", {}); });
+    connect(next, &QPushButton::clicked, this,
+            [action] { action("next", {}); });
+    connect(stop, &QPushButton::clicked, this,
+            [action] { action("stop", {}); });
+    return page;
 }
 
 QWidget *MainWindow::createGamesPage()

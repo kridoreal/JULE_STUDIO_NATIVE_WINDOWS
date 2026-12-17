@@ -997,6 +997,10 @@ void LocalCompatibilityServer::dispatch(
     }
 
     const bool headOnly = request.method == "HEAD";
+    if (path == "/api/live/state") {
+        serveLiveState(socket, headOnly);
+        return;
+    }
     if (path == "/api/tts/sapi/voices") {
         QPointer<QTcpSocket> guardedSocket(socket);
         QPointer<LocalCompatibilityServer> guardedServer(this);
@@ -1936,6 +1940,16 @@ void LocalCompatibilityServer::serveQuizAction(
         return;
     }
     reject(socket, 400, "invalid_quiz_action");
+}
+
+void LocalCompatibilityServer::serveLiveState(
+    QTcpSocket *socket,
+    bool headOnly)
+{
+    respondJson(socket, 200, {
+        {"success", true},
+        {"running", liveBridgeManager_.isRunning()}
+    }, headOnly);
 }
 
 void LocalCompatibilityServer::serveChatSimulation(
