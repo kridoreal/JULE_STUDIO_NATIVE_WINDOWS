@@ -139,7 +139,8 @@ bool LocalCompatibilityServer::listen(quint16 requestedPort)
         return false;
     }
 
-    const QString canonicalRoot = QFileInfo(overlayRoot_).canonicalFilePath();
+    const QString canonicalRoot =
+        QDir::fromNativeSeparators(QFileInfo(overlayRoot_).canonicalFilePath());
     if (canonicalRoot.isEmpty() || !QFileInfo(canonicalRoot).isDir()) {
         errorString_ = "OBS overlay asset directory is unavailable.";
         return false;
@@ -577,8 +578,12 @@ void LocalCompatibilityServer::serveStaticFile(
     }
 
     const QString candidate = QDir(overlayRoot_).filePath(relativePath);
-    const QString canonicalFile = QFileInfo(candidate).canonicalFilePath();
-    const QString rootPrefix = overlayRoot_ + QDir::separator();
+    const QString canonicalFile =
+        QDir::fromNativeSeparators(QFileInfo(candidate).canonicalFilePath());
+    QString rootPrefix = QDir::fromNativeSeparators(overlayRoot_);
+    if (!rootPrefix.endsWith(QLatin1Char('/'))) {
+        rootPrefix += QLatin1Char('/');
+    }
     if (canonicalFile.isEmpty() ||
         !canonicalFile.startsWith(rootPrefix, Qt::CaseInsensitive) ||
         !QFileInfo(canonicalFile).isFile()) {

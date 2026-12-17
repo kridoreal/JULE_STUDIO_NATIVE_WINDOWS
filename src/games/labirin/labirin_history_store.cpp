@@ -93,7 +93,9 @@ QHash<QString, PlayerTotals> aggregatePlayers(const QJsonArray &games)
 
             const QString key = username.toCaseFolded();
             PlayerTotals &entry = totals[key];
-            entry.username = username;
+            if (entry.gamesPlayed == 0) {
+                entry.username = username;
+            }
             entry.displayName = player.value("displayName").toString(username);
             ++entry.gamesPlayed;
             entry.lastPlayed = lastPlayed;
