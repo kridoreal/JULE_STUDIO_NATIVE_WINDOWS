@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QMetaType>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -537,6 +538,155 @@ void HostedCloudClient::applyPoints(
     body.insert(QStringLiteral("metadata"), QJsonObject::fromVariantMap(metadata));
 
     sendPointsTransaction(body, std::move(callback), 0);
+}
+
+void HostedCloudClient::applyPointsBatch(
+    const QVariantList &transactions,
+    PointOperationCallback callback)
+{
+    if (transactions.isEmpty() || transactions.size() > 50) {
+        callback(false, {}, QStringLiteral(
+            "Batch transaksi poin harus berisi 1–50 transaksi."));
+        return;
+    }
+
+    QJsonArray transactionArray;
+    for (const QVariant &entry : transactions) {
+        const QVariantMap transaction = entry.toMap();
+        QJsonObject body;
+        QString validationError;
+        if (!platformIdentityBody(transaction, body, validationError)) {
+            callback(false, {}, validationError);
+            return;
+        }
+
+        const QVariant amountValue = transaction.value(QStringLiteral("amount"));
+        bool amountOk = false;
+        bool amountNumberOk = false;
+        const qlonglong amount = amountValue.toLongLong(&amountOk);
+        const double amountNumber = amountValue.toDouble(&amountNumberOk);
+        const QString source =
+            transaction.value(QStringLiteral("source")).toString().trimmed();
+        const QString description =
+            transaction.value(QStringLiteral("description")).toString().trimmed();
+        const QString idempotencyKey =
+            transaction.value(QStringLiteral("idempotencyKey")).toString().trimmed();
+        const QString eventId =
+            transaction.value(QStringLiteral("eventId")).toString().trimmed();
+        if (!amountOk || !amountNumberOk ||
+            amountValue.metaType().id() == QMetaType::Bool ||
+            !std::isfinite(amountNumber) ||
+            amountNumber != static_cast<double>(amount) ||
+            amount == 0 ||
+            std::abs(static_cast<double>(amount)) > 1000000000.0 ||
+            source.isEmpty() || source.size() > 64 ||
+            description.size() > 512 ||
+            idempotencyKey.isEmpty() || idempotencyKey.size() > 200 ||
+            eventId.size() > 200) {
+            callback(false, {}, QStringLiteral(
+                "Batch transaksi poin memuat transaksi yang tidak valid."));
+            return;
+        }
+
+        body.insert(QStringLiteral("amount"), static_cast<double>(amount));
+        body.insert(QStringLiteral("source"), source);
+        body.insert(QStringLiteral("description"), description);
+        body.insert(QStringLiteral("idempotencyKey"), idempotencyKey);
+        body.insert(QStringLiteral("eventId"), eventId.isEmpty()
+            ? QJsonValue(QJsonValue::Null)
+            : QJsonValue(eventId));
+        body.insert(
+            QStringLiteral("metadata"),
+            QJsonObject::fromVariantMap(
+                transaction.value(QStringLiteral("metadata")).toMap()));
+        transactionArray.append(body);
+    }
+
+    sendPointsBatch(
+        QJsonObject{{QStringLiteral("transactions"), transactionArray}},
+        std::move(callback),
+        0);
+}
+
+void HostedCloudClient::sendPointsBatch(
+    const QJsonObject &body,
+    PointOperationCallback callback,
+    int attempt)
+{
+    requestAuthenticated(
+        QStringLiteral("POST"),
+        QStringLiteral("/v1/points/apply-batch"),
+        body,
+        {},
+        [this, body, callback = std::move(callback), attempt](
+            const Response &response) mutable {
+            const bool retryable = !response.success &&
+                (response.status == 0 || response.status == 408 ||
+                 response.status >= 500);
+            if (retryable && attempt == 0) {
+                QTimer::singleShot(
+                    500,
+                    this,
+                    [this, body, callback = std::move(callback), attempt]() mutable {
+                        sendPointsBatch(body, std::move(callback), attempt + 1);
+                    });
+                return;
+            }
+            finishPointsBatch(response, std::move(callback));
+        });
+}
+
+void HostedCloudClient::finishPointsBatch(
+    const Response &response,
+    PointOperationCallback callback)
+{
+    if (!response.success) {
+        callback(false, {
+            {QStringLiteral("httpStatus"), response.status},
+            {QStringLiteral("code"), response.code}
+        }, errorMessage(response));
+        return;
+    }
+    if (!response.data.isArray()) {
+        callback(false, {}, QStringLiteral(
+            "Respons batch transaksi poin JULE Cloud tidak valid."));
+        return;
+    }
+
+    QVariantList results;
+    for (const QJsonValue &entry : response.data.toArray()) {
+        if (!entry.isObject()) {
+            callback(false, {}, QStringLiteral(
+                "Respons batch transaksi poin JULE Cloud tidak valid."));
+            return;
+        }
+        const QJsonObject row = entry.toObject();
+        if (!row.value(QStringLiteral("success")).isBool()) {
+            callback(false, {}, QStringLiteral(
+                "Respons batch transaksi poin JULE Cloud tidak valid."));
+            return;
+        }
+        QVariantMap result = {
+            {QStringLiteral("success"), row.value(QStringLiteral("success")).toBool()},
+            {QStringLiteral("duplicate"), row.value(QStringLiteral("duplicate")).toBool()},
+            {QStringLiteral("reason"), row.value(QStringLiteral("reason")).toString()},
+            {QStringLiteral("transactionId"),
+             row.value(QStringLiteral("transaction_id")).toString()},
+            {QStringLiteral("profileId"), row.value(QStringLiteral("profile_id")).toString()}
+        };
+        const QJsonValue balance = row.value(QStringLiteral("balance"));
+        if (!balance.isNull() && !balance.isUndefined()) {
+            qint64 points = 0;
+            if (!readSafeInteger(balance, points) || points < 0) {
+                callback(false, {}, QStringLiteral(
+                    "Respons batch poin JULE Cloud memuat saldo yang tidak valid."));
+                return;
+            }
+            result.insert(QStringLiteral("points"), points);
+        }
+        results.push_back(result);
+    }
+    callback(true, {{QStringLiteral("results"), results}}, {});
 }
 
 void HostedCloudClient::sendPointsTransaction(

@@ -36,7 +36,7 @@ Workflow `.github/workflows/native-windows.yml` menyiapkan Qt 6.8.3 di GitHub Ac
 
 ## Hosted API Staging
 
-Build native menggunakan URL, publishable key, dan JWKS URL Staging yang diberikan untuk proyek ini. Environment `JULE_SUPABASE_ENVIRONMENT=staging`, `SUPABASE_URL_STAGING`, `SUPABASE_PUBLISHABLE_KEY_STAGING`, dan `SUPABASE_JWKS_URL_STAGING` dapat mengoverride konfigurasi saat aplikasi dijalankan. Target selain project Staging yang disetujui, key privileged, dan URL database langsung ditolak. Publishable key memang untuk aplikasi client; kata sandi tidak disimpan, sementara access/refresh token disimpan di Windows Credential Manager. Login, pemulihan sesi, ganti kata sandi, leaderboard, `!saldo`, debit `!lempar` dari chat simulasi, hadiah poin Labirin, jawaban Quiz, dan join/hasil SIAPA idempotent tersedia; sinkronisasi hadiah game lain dan live connector belum disambungkan.
+Build native menggunakan URL, publishable key, dan JWKS URL Staging yang diberikan untuk proyek ini. Environment `JULE_SUPABASE_ENVIRONMENT=staging`, `SUPABASE_URL_STAGING`, `SUPABASE_PUBLISHABLE_KEY_STAGING`, dan `SUPABASE_JWKS_URL_STAGING` dapat mengoverride konfigurasi saat aplikasi dijalankan. Target selain project Staging yang disetujui, key privileged, dan URL database langsung ditolak. Publishable key memang untuk aplikasi client; kata sandi tidak disimpan, sementara access/refresh token disimpan di Windows Credential Manager. Login, pemulihan sesi, ganti kata sandi, leaderboard, `!saldo`, debit `!lempar` dari chat simulasi, hadiah poin Labirin, jawaban Quiz, dan join/hasil SIAPA idempotent tersedia; klien native juga memiliki operasi batch 1–50 transaksi untuk sinkronisasi poin. Live connector dan sinkronisasi batch game belum disambungkan.
 
 ## Data lokal
 

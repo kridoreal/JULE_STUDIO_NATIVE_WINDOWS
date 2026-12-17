@@ -44,6 +44,9 @@ public:
     void loadLeaderboard(int limit = 10);
     void getPoints(const QVariantMap &identity, PointOperationCallback callback);
     void applyPoints(const QVariantMap &transaction, PointOperationCallback callback);
+    void applyPointsBatch(
+        const QVariantList &transactions,
+        PointOperationCallback callback);
 
 signals:
     void statusChanged(const QString &message);
@@ -81,7 +84,14 @@ private:
         const QJsonObject &body,
         PointOperationCallback callback,
         int attempt);
+    void sendPointsBatch(
+        const QJsonObject &body,
+        PointOperationCallback callback,
+        int attempt);
     void finishPointsTransaction(
+        const Response &response,
+        PointOperationCallback callback);
+    void finishPointsBatch(
         const Response &response,
         PointOperationCallback callback);
     void refreshSession(RefreshHandler handler);

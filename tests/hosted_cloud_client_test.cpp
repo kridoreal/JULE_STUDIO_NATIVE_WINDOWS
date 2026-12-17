@@ -33,6 +33,7 @@ private slots:
     void refusesLoginWithoutStagingConfiguration();
     void rejectsMalformedLoginBeforeNetworkOrCredentialAccess();
     void validatesPointOperationsBeforeRequiringSession();
+    void rejectsInvalidPointBatchesBeforeRequiringSession();
 };
 
 void HostedCloudClientTest::refusesLoginWithoutStagingConfiguration()
@@ -118,6 +119,44 @@ void HostedCloudClientTest::validatesPointOperationsBeforeRequiringSession()
     QCOMPARE(errors.size(), 4);
     QVERIFY(errors.last().contains(QStringLiteral("Sesi JULE Cloud")));
     QVERIFY(!client.isBusy());
+}
+
+void HostedCloudClientTest::rejectsInvalidPointBatchesBeforeRequiringSession()
+{
+    const HostedApiConfiguration configuration = stagingConfiguration();
+    CredentialStore credentials;
+    HostedCloudClient client(configuration, credentials);
+    QString error;
+
+    client.applyPointsBatch({}, [&error](
+        bool requestSucceeded, QVariantMap, QString errorMessage) {
+        QVERIFY(!requestSucceeded);
+        error = errorMessage;
+    });
+    QVERIFY(error.contains(QStringLiteral("1–50")));
+
+    client.applyPointsBatch({
+        QVariantMap{
+            {QStringLiteral("platform"), QStringLiteral("youtube")},
+            {QStringLiteral("platformUserId"), QStringLiteral("viewer-1")},
+            {QStringLiteral("username"), QStringLiteral("viewer")},
+            {QStringLiteral("amount"), 5},
+            {QStringLiteral("source"), QStringLiteral("test")},
+            {QStringLiteral("idempotencyKey"), QStringLiteral("native:test-invalid")}
+        },
+        QVariantMap{
+            {QStringLiteral("platform"), QStringLiteral("twitch")},
+            {QStringLiteral("platformUserId"), QStringLiteral("viewer-2")},
+            {QStringLiteral("username"), QStringLiteral("viewer-2")},
+            {QStringLiteral("amount"), 5},
+            {QStringLiteral("source"), QStringLiteral("test")},
+            {QStringLiteral("idempotencyKey"), QStringLiteral("native:test-invalid-2")}
+        }
+    }, [&error](bool requestSucceeded, QVariantMap, QString errorMessage) {
+        QVERIFY(!requestSucceeded);
+        error = errorMessage;
+    });
+    QVERIFY(error.contains(QStringLiteral("identitas akun")));
 }
 
 QTEST_GUILESS_MAIN(HostedCloudClientTest)
