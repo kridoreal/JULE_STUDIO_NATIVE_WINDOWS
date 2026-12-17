@@ -18,8 +18,10 @@ private slots:
     void settingsChangesPersistAndRejectInvalidValues();
     void emptyCatalogReseedsDefaultsAndPreservesSettings();
     void testThrowDispatchesOverlayCompatibleEvent();
+    void playerPositionsPersistClampAndDelete();
     void testThrowQueueHonorsCapacityAndConcurrency();
     void upgradesVersionOneStoreWithoutDroppingSettings();
+    void upgradesVersionTwoStoreWithHistory();
     void malformedStoreIsPreservedAndBlocksMutation();
 };
 
@@ -144,6 +146,13 @@ void ThrowablesEngineTest::testThrowDispatchesOverlayCompatibleEvent()
     jule::games::ThrowablesEngine engine(directory.filePath("throwables.json"));
     QSignalSpy dispatched(&engine, &jule::games::ThrowablesEngine::eventDispatched);
     QVERIFY(dispatched.isValid());
+    const auto position = engine.savePlayerPosition({
+        {"platform", "tiktok"},
+        {"platformUserId", "test_tiktok_sender1"},
+        {"xPct", 40}, {"yPct", 35},
+        {"portrait", QVariantMap{{"xPct", 32}, {"yPct", 58}}}
+    });
+    QVERIFY2(position.success, qPrintable(position.reason));
 
     const auto result = engine.triggerTestThrow({
         {"itemId", "sandal"}, {"senderName", "@sender<1>"},
@@ -157,6 +166,13 @@ void ThrowablesEngineTest::testThrowDispatchesOverlayCompatibleEvent()
              QString("spin-fast"));
     QCOMPARE(event.value("sender").toMap().value("username").toString(),
              QString("sender1"));
+    const QVariantMap positions = event.value("positions").toMap();
+    QCOMPARE(positions.value("16:9").toMap().value("from").toMap()
+                 .value("xPct").toDouble(), 40.0);
+    QCOMPARE(positions.value("16:9").toMap().value("from").toMap()
+                 .value("custom").toBool(), true);
+    QCOMPARE(positions.value("9:16").toMap().value("from").toMap()
+                 .value("yPct").toDouble(), 58.0);
     QCOMPARE(dispatched.size(), 1);
     QCOMPARE(engine.historyEntries().size(), 1);
     QCOMPARE(engine.historyEntries(50, "youtube", "", "sender").size(), 1);
@@ -172,6 +188,45 @@ void ThrowablesEngineTest::testThrowDispatchesOverlayCompatibleEvent()
     QCOMPARE(restored.historyEntries().size(), 1);
     QCOMPARE(restored.historyEntries().first().toMap()
         .value("itemId").toString(), QString("sandal"));
+}
+
+void ThrowablesEngineTest::playerPositionsPersistClampAndDelete()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString filePath = directory.filePath("throwables.json");
+    {
+        jule::games::ThrowablesEngine engine(filePath);
+        const auto invalid = engine.savePlayerPosition({
+            {"platform", "unknown"}
+        });
+        QVERIFY(!invalid.success);
+        QCOMPARE(invalid.reason, QString("missing_player_identity"));
+
+        const auto saved = engine.savePlayerPosition({
+            {"platform", "unknown"}, {"platformUserId", " User-1 "},
+            {"xPct", 2}, {"yPct", 99},
+            {"portrait", QVariantMap{{"xPct", 100}, {"yPct", -2}}}
+        });
+        QVERIFY2(saved.success, qPrintable(saved.reason));
+        QCOMPARE(saved.value.value("position").toMap().value("landscape").toMap()
+                     .value("xPct").toDouble(), 8.0);
+        QCOMPARE(saved.value.value("position").toMap().value("landscape").toMap()
+                     .value("yPct").toDouble(), 92.0);
+        QCOMPARE(saved.value.value("position").toMap().value("portrait").toMap()
+                     .value("xPct").toDouble(), 92.0);
+        QCOMPARE(engine.customPositions().size(), 1);
+    }
+
+    jule::games::ThrowablesEngine restored(filePath);
+    QVERIFY2(restored.storageError().isEmpty(), qPrintable(restored.storageError()));
+    QCOMPARE(restored.customPositions().size(), 1);
+    const auto removed = restored.removePlayerPosition({
+        {"platform", "tiktok"}, {"platformUserId", "user-1"}
+    });
+    QVERIFY(removed.success);
+    QCOMPARE(removed.value.value("removed").toBool(), true);
+    QVERIFY(restored.customPositions().isEmpty());
 }
 
 void ThrowablesEngineTest::testThrowQueueHonorsCapacityAndConcurrency()
@@ -240,9 +295,46 @@ void ThrowablesEngineTest::upgradesVersionOneStoreWithoutDroppingSettings()
     }
     QVERIFY(file.open(QIODevice::ReadOnly));
     root = QJsonDocument::fromJson(file.readAll()).object();
-    QCOMPARE(root.value("version").toInt(), 2);
+    QCOMPARE(root.value("version").toInt(), 3);
     QVERIFY(root.value("history").isArray());
     QCOMPARE(root.value("history").toArray().size(), 0);
+    QVERIFY(root.value("positions").isObject());
+}
+
+void ThrowablesEngineTest::upgradesVersionTwoStoreWithHistory()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString filePath = directory.filePath("throwables.json");
+    {
+        jule::games::ThrowablesEngine initial(filePath);
+        QVERIFY(initial.saveSettings({{"enabled", false}}).success);
+        QVERIFY(initial.triggerTestThrow({{"senderName", "legacy"}}).success);
+    }
+
+    QFile file(filePath);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    root.remove("positions");
+    root.insert("version", 2);
+    const QByteArray versionTwoStore = QJsonDocument(root).toJson();
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write(versionTwoStore), qint64(versionTwoStore.size()));
+    file.close();
+
+    {
+        jule::games::ThrowablesEngine upgraded(filePath);
+        QVERIFY2(upgraded.storageError().isEmpty(), qPrintable(upgraded.storageError()));
+        QCOMPARE(upgraded.settings().value("enabled").toBool(), false);
+        QCOMPARE(upgraded.historyEntries().size(), 1);
+        QVERIFY(upgraded.saveSettings({{"volume", 0.4}}).success);
+    }
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    root = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(root.value("version").toInt(), 3);
+    QCOMPARE(root.value("history").toArray().size(), 1);
+    QVERIFY(root.value("positions").isObject());
 }
 
 void ThrowablesEngineTest::malformedStoreIsPreservedAndBlocksMutation()

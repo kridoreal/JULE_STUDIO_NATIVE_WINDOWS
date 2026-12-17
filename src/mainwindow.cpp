@@ -562,7 +562,7 @@ QWidget *MainWindow::createThrowablesPage()
     layout->addWidget(heading);
 
     auto *description = new QLabel(
-        tr("Katalog item dan pengaturan overlay Throwables disimpan lokal. Trigger live, poin, identitas pemain, dan riwayat belum dipindahkan."),
+        tr("Katalog, pengaturan, posisi pemain, dan riwayat test Throwables disimpan lokal. Trigger live, poin, dan riwayat lemparan live belum dipindahkan."),
         page);
     description->setWordWrap(true);
     layout->addWidget(description);
@@ -602,6 +602,21 @@ QWidget *MainWindow::createThrowablesPage()
     editorColumn->addWidget(throwablesSettingsEditor_);
     auto *saveSettings = new QPushButton(tr("Simpan pengaturan"), page);
     editorColumn->addWidget(saveSettings, 0, Qt::AlignLeft);
+    editorColumn->addWidget(new QLabel(tr("Posisi pemain custom (JSON)"), page));
+    throwablesPositions_ = new QListWidget(page);
+    throwablesPositions_->setMaximumHeight(90);
+    editorColumn->addWidget(throwablesPositions_);
+    throwablesPositionEditor_ = new QPlainTextEdit(page);
+    throwablesPositionEditor_->setMaximumHeight(115);
+    editorColumn->addWidget(throwablesPositionEditor_);
+    auto *positionActions = new QHBoxLayout();
+    auto *newPosition = new QPushButton(tr("Posisi baru"), page);
+    auto *savePosition = new QPushButton(tr("Simpan posisi"), page);
+    auto *deletePosition = new QPushButton(tr("Hapus posisi"), page);
+    positionActions->addWidget(newPosition);
+    positionActions->addWidget(savePosition);
+    positionActions->addWidget(deletePosition);
+    editorColumn->addLayout(positionActions);
     editorColumn->addWidget(new QLabel(tr("Riwayat lemparan lokal"), page));
     throwablesHistory_ = new QPlainTextEdit(page);
     throwablesHistory_->setReadOnly(true);
@@ -622,6 +637,58 @@ QWidget *MainWindow::createThrowablesPage()
                 break;
             }
         }
+    });
+    connect(throwablesPositions_, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row < 0) return;
+        const QString key = throwablesPositions_->item(row)->data(Qt::UserRole).toString();
+        const QVariantMap position = throwablesEngine_.customPositions().value(key).toMap();
+        throwablesPositionEditor_->setPlainText(QString::fromUtf8(
+            QJsonDocument(QJsonObject::fromVariantMap(position))
+                .toJson(QJsonDocument::Indented)));
+    });
+    connect(newPosition, &QPushButton::clicked, this, [this] {
+        throwablesPositions_->setCurrentRow(-1);
+        throwablesPositions_->clearSelection();
+        throwablesPositionEditor_->setPlainText(QString::fromUtf8(
+            QJsonDocument(QJsonObject{
+                {"platform", "tiktok"}, {"platformUserId", ""},
+                {"xPct", 20}, {"yPct", 30},
+                {"portrait", QJsonObject{{"xPct", 24}, {"yPct", 28}}}
+            }).toJson(QJsonDocument::Indented)));
+    });
+    connect(savePosition, &QPushButton::clicked, this, [this] {
+        QJsonParseError error;
+        const QJsonDocument document = QJsonDocument::fromJson(
+            throwablesPositionEditor_->toPlainText().toUtf8(), &error);
+        if (error.error != QJsonParseError::NoError || !document.isObject()) {
+            throwablesStatus_->setText(
+                tr("JSON posisi tidak valid: %1").arg(error.errorString()));
+            return;
+        }
+        const auto result =
+            throwablesEngine_.savePlayerPosition(document.object().toVariantMap());
+        throwablesStatus_->setText(
+            result.success ? tr("Posisi pemain tersimpan.")
+                           : tr("Posisi tidak tersimpan: %1").arg(result.reason));
+        if (result.success) refreshThrowablesPage();
+    });
+    connect(deletePosition, &QPushButton::clicked, this, [this] {
+        QJsonParseError error;
+        const QJsonDocument document = QJsonDocument::fromJson(
+            throwablesPositionEditor_->toPlainText().toUtf8(), &error);
+        if (error.error != QJsonParseError::NoError || !document.isObject()) {
+            throwablesStatus_->setText(
+                tr("JSON posisi tidak valid: %1").arg(error.errorString()));
+            return;
+        }
+        const auto result =
+            throwablesEngine_.removePlayerPosition(document.object().toVariantMap());
+        throwablesStatus_->setText(
+            result.success && result.value.value("removed").toBool()
+                ? tr("Posisi pemain dihapus.")
+                : result.success ? tr("Posisi pemain tidak ditemukan.")
+                                 : tr("Posisi tidak dihapus: %1").arg(result.reason));
+        if (result.success) refreshThrowablesPage();
     });
     connect(newItem, &QPushButton::clicked, this, [this] {
         throwablesItems_->setCurrentRow(-1);
@@ -1148,7 +1215,8 @@ void MainWindow::refreshMediaSharePage()
 void MainWindow::refreshThrowablesPage()
 {
     if (!throwablesStatus_ || !throwablesItems_ ||
-        !throwablesEditor_ || !throwablesSettingsEditor_ || !throwablesHistory_) {
+        !throwablesEditor_ || !throwablesSettingsEditor_ ||
+        !throwablesPositionEditor_ || !throwablesPositions_ || !throwablesHistory_) {
         return;
     }
     const QString selectedId = throwablesItems_->currentItem()
@@ -1180,6 +1248,33 @@ void MainWindow::refreshThrowablesPage()
     throwablesSettingsEditor_->setPlainText(QString::fromUtf8(
         QJsonDocument(QJsonObject::fromVariantMap(throwablesEngine_.settings()))
             .toJson(QJsonDocument::Indented)));
+    const QString selectedPositionKey = throwablesPositions_->currentItem()
+        ? throwablesPositions_->currentItem()->data(Qt::UserRole).toString()
+        : QString();
+    throwablesPositions_->clear();
+    int selectedPositionRow = -1;
+    int positionRow = 0;
+    const QVariantMap positions = throwablesEngine_.customPositions();
+    for (auto it = positions.cbegin(); it != positions.cend(); ++it) {
+        const QVariantMap position = it.value().toMap();
+        auto *listItem = new QListWidgetItem(
+            QStringLiteral("%1 · %2")
+                .arg(position.value("platform").toString(),
+                     position.value("platformUserId").toString()),
+            throwablesPositions_);
+        listItem->setData(Qt::UserRole, it.key());
+        if (it.key() == selectedPositionKey) selectedPositionRow = positionRow;
+        ++positionRow;
+    }
+    if (selectedPositionRow >= 0) {
+        throwablesPositions_->setCurrentRow(selectedPositionRow);
+    } else if (positions.isEmpty()) {
+        throwablesPositionEditor_->setPlainText(QString::fromUtf8(
+            QJsonDocument(QJsonObject{
+                {"platform", "tiktok"}, {"platformUserId", ""},
+                {"xPct", 20}, {"yPct", 30}
+            }).toJson(QJsonDocument::Indented)));
+    }
     QStringList historyRows;
     const QVariantList history = throwablesEngine_.historyEntries(50);
     for (const QVariant &entry : history) {

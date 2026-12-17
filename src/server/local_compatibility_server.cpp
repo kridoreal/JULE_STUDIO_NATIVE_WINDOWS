@@ -426,7 +426,8 @@ bool LocalCompatibilityServer::parseRequest(
             return false;
         }
     }
-    if (contentLength > 0 && request.method != "POST" && request.method != "PUT") {
+    if (contentLength > 0 && request.method != "POST" && request.method != "PUT" &&
+        request.method != "DELETE") {
         requiredBytes = -1;
         return false;
     }
@@ -525,6 +526,27 @@ void LocalCompatibilityServer::dispatch(
     }
 
     if (request.method == "DELETE") {
+        if (path == "/api/throwables/positions") {
+            if (!throwablesEngine_) {
+                reject(socket, 503, "throwables_unavailable");
+                return;
+            }
+            const QJsonDocument document = QJsonDocument::fromJson(request.body);
+            if (!document.isObject()) {
+                reject(socket, 400, "invalid_json_body");
+                return;
+            }
+            const auto result =
+                throwablesEngine_->removePlayerPosition(document.object().toVariantMap());
+            QVariantMap response = {{"success", result.success}};
+            if (result.success) {
+                response.insert("removed", result.value.value("removed"));
+            } else {
+                response.insert("reason", result.reason);
+            }
+            respondJson(socket, result.statusCode, response);
+            return;
+        }
         const QString throwablePrefix = QStringLiteral("/api/throwables/items/");
         if (path.startsWith(throwablePrefix)) {
             if (!throwablesEngine_) {
@@ -554,7 +576,8 @@ void LocalCompatibilityServer::dispatch(
     if (request.method == "POST") {
         if (path == "/api/throwables/settings" || path == "/api/throwables/items" ||
             path == "/api/throwables/test" ||
-            path == "/api/throwables/items/reset") {
+            path == "/api/throwables/items/reset" ||
+            path == "/api/throwables/positions") {
             if (!throwablesEngine_) {
                 reject(socket, 503, "throwables_unavailable");
                 return;
@@ -567,6 +590,14 @@ void LocalCompatibilityServer::dispatch(
                     return;
                 }
                 result = throwablesEngine_->saveSettings(document.object().toVariantMap());
+            } else if (path == "/api/throwables/positions") {
+                const QJsonDocument document = QJsonDocument::fromJson(request.body);
+                if (!document.isObject()) {
+                    reject(socket, 400, "invalid_json_body");
+                    return;
+                }
+                result = throwablesEngine_->savePlayerPosition(
+                    document.object().toVariantMap());
             } else if (path == "/api/throwables/items/reset") {
                 result = throwablesEngine_->resetItems();
             } else if (path == "/api/throwables/test") {
@@ -588,7 +619,7 @@ void LocalCompatibilityServer::dispatch(
             QVariantMap response = {{"success", result.success}};
             if (result.success) {
                 for (const QString &key : QStringList{
-                         "item", "items", "settings", "event", "message"}) {
+                         "item", "items", "settings", "event", "message", "position"}) {
                     if (result.value.contains(key)) response.insert(key, result.value.value(key));
                 }
             } else {
@@ -694,6 +725,18 @@ void LocalCompatibilityServer::dispatch(
         respondJson(socket, 200, {
             {"success", true},
             {"items", throwablesEngine_->listItems(enabled == "true" || enabled == "1")}
+        }, headOnly);
+        return;
+    }
+    if (path == "/api/throwables/players") {
+        if (!throwablesEngine_) {
+            reject(socket, 503, "throwables_unavailable");
+            return;
+        }
+        respondJson(socket, 200, {
+            {"success", true},
+            {"players", QVariantList{}},
+            {"customPositions", throwablesEngine_->customPositions()}
         }, headOnly);
         return;
     }

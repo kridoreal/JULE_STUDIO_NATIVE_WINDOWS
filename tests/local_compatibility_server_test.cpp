@@ -72,7 +72,8 @@ QByteArray requestFor(
     if (!origin.isEmpty()) {
         request += "Origin: " + origin + "\r\n";
     }
-    if (method == "POST" || method == "PUT") {
+    if (method == "POST" || method == "PUT" ||
+        (method == "DELETE" && !body.isEmpty())) {
         request += "Content-Type: application/json\r\n";
         request += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
     }
@@ -364,6 +365,16 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
         streamData += eventStream.readAll();
     }
     QVERIFY(streamData.contains("event: throwable-settings"));
+    const QByteArray savedPosition = sendRequest(
+        server.port(),
+        requestFor(server.port(), "POST", "/api/throwables/positions",
+            R"({"platform":"tiktok","platformUserId":"test_tiktok_viewer","xPct":31,"yPct":42})"));
+    QVERIFY(savedPosition.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray players = sendRequest(
+        server.port(), requestFor(server.port(), "GET", "/api/throwables/players"));
+    QVERIFY(players.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(players)).object()
+        .value("customPositions").toObject().size(), 1);
     const QByteArray testThrow = sendRequest(
         server.port(),
         requestFor(server.port(), "POST", "/api/throwables/test",
@@ -373,6 +384,9 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
         responseBody(testThrow)).object();
     QCOMPARE(testPayload.value("event").toObject()
         .value("isTest").toBool(), true);
+    QCOMPARE(testPayload.value("event").toObject().value("positions").toObject()
+        .value("16:9").toObject().value("from").toObject()
+        .value("xPct").toDouble(), 31.0);
     const QByteArray history = sendRequest(
         server.port(),
         requestFor(server.port(), "GET",
@@ -412,6 +426,14 @@ void LocalCompatibilityServerTest::servesThrowablesCatalogAndSettings()
     QVERIFY(state.startsWith("HTTP/1.1 200 OK"));
     QVERIFY(QJsonDocument::fromJson(responseBody(state)).object()
         .value("storageAvailable").toBool());
+
+    const QByteArray removedPosition = sendRequest(
+        server.port(),
+        requestFor(server.port(), "DELETE", "/api/throwables/positions",
+            R"({"platform":"tiktok","platformUserId":"test_tiktok_viewer"})"));
+    QVERIFY(removedPosition.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(removedPosition)).object()
+        .value("removed").toBool(), true);
 
     const QByteArray crossOriginUpdate = sendRequest(
         server.port(),

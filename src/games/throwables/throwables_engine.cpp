@@ -24,6 +24,30 @@ namespace {
 constexpr qint64 kMaximumStoreBytes = 1024 * 1024;
 constexpr qsizetype kMaximumHistoryEntries = 2000;
 constexpr int kMaximumHistoryPageSize = 200;
+constexpr int kMaximumCustomPositions = 500;
+
+struct PositionSlot
+{
+    int xPct;
+    int yPct;
+    const char *anchor;
+};
+
+const QVector<PositionSlot> kLandscapeSlots = {
+    {16, 26, "top-left"}, {84, 26, "top-right"},
+    {16, 74, "bottom-left"}, {84, 74, "bottom-right"},
+    {30, 20, "upper-left"}, {70, 20, "upper-right"},
+    {28, 80, "lower-left"}, {72, 80, "lower-right"},
+    {12, 50, "mid-left"}, {88, 50, "mid-right"},
+    {48, 18, "top-center"}, {52, 82, "bottom-center"}
+};
+const QVector<PositionSlot> kPortraitSlots = {
+    {22, 24, "top-left"}, {78, 24, "top-right"},
+    {22, 72, "bottom-left"}, {78, 72, "bottom-right"},
+    {24, 44, "mid-left"}, {76, 44, "mid-right"},
+    {50, 20, "top-center"}, {50, 78, "bottom-center"},
+    {26, 58, "lower-left"}, {74, 58, "lower-right"}
+};
 const QStringList kThrowAnimations = {
     "arc", "arc-heavy", "spin-fast", "lob-soft", "fast-line",
     "wobble", "flop-spin", "float-grace", "sky-strike"
@@ -79,6 +103,51 @@ QString slugifyId(QString raw)
     while (raw.startsWith('-')) raw.remove(0, 1);
     while (raw.endsWith('-')) raw.chop(1);
     return raw.left(32);
+}
+
+QString normalizedPlatform(QString raw)
+{
+    raw = raw.trimmed().toLower();
+    if (raw == "tt") return "tiktok";
+    if (raw == "yt") return "youtube";
+    return QStringList{"tiktok", "youtube", "simulasi"}.contains(raw)
+        ? raw : QString();
+}
+
+QString playerKey(const QString &platform, const QString &userId)
+{
+    return platform + QLatin1Char(':') + userId.trimmed().toLower();
+}
+
+double clampPositionPct(const QVariant &value, double fallback)
+{
+    bool ok = false;
+    double number = value.toDouble(&ok);
+    if (!ok || !std::isfinite(number)) number = fallback;
+    return std::clamp(std::round(number * 10.0) / 10.0, 8.0, 92.0);
+}
+
+quint64 positionHash(const QString &key)
+{
+    quint32 hash = 2166136261u;
+    for (const QChar character : key) {
+        hash ^= character.unicode();
+        hash *= 16777619u;
+    }
+    const qint64 signedHash = hash >= 0x80000000u
+        ? static_cast<qint64>(hash) - 0x100000000LL
+        : static_cast<qint64>(hash);
+    return static_cast<quint64>(signedHash < 0 ? -signedHash : signedHash);
+}
+
+bool validPositionCoordinates(const QVariantMap &position)
+{
+    bool xOk = false;
+    bool yOk = false;
+    const double x = position.value("xPct").toDouble(&xOk);
+    const double y = position.value("yPct").toDouble(&yOk);
+    return xOk && yOk && std::isfinite(x) && std::isfinite(y) &&
+        x >= 8.0 && x <= 92.0 && y >= 8.0 && y <= 92.0;
 }
 
 QVariantList defaultItems()
@@ -170,6 +239,8 @@ QVariantMap ThrowablesEngine::publicState() const
         {"storageAvailable", storageError_.isEmpty()},
         {"storageError", storageError_},
         {"stats", historyStats()},
+        {"activePlayers", QVariantList{}},
+        {"customPositions", positions_},
         {"recentDispatches", QVariantList{}},
         {"options", QVariantMap{
             {"throwAnimations", kThrowAnimations},
@@ -295,6 +366,78 @@ QVariantMap ThrowablesEngine::settings() const
 QString ThrowablesEngine::storageError() const
 {
     return storageError_;
+}
+
+QVariantMap ThrowablesEngine::customPositions() const
+{
+    return positions_;
+}
+
+QVariantMap ThrowablesEngine::resolvePlayerCoordinates(
+    const QString &platform, const QString &platformUserId,
+    const QString &aspect, int preferredOffset) const
+{
+    const QString key = playerKey(platform, platformUserId);
+    const QVector<PositionSlot> &slots =
+        aspect == "9:16" ? kPortraitSlots : kLandscapeSlots;
+    const QVariantMap custom = positions_.value(key).toMap();
+    if (!custom.isEmpty()) {
+        QVariantMap coordinates = custom.value(
+            aspect == "9:16" ? "portrait" : "landscape").toMap();
+        if (coordinates.isEmpty()) {
+            coordinates = custom.value("landscape").toMap();
+        }
+        coordinates.insert("anchor", "custom");
+        coordinates.insert("custom", true);
+        coordinates.insert("slotIndex", -1);
+        return coordinates;
+    }
+
+    const int slotIndex = static_cast<int>(
+        (positionHash(key) + static_cast<quint64>(preferredOffset)) %
+        static_cast<quint64>(slots.size()));
+    const PositionSlot &slot = slots.at(slotIndex);
+    return {
+        {"xPct", slot.xPct}, {"yPct", slot.yPct},
+        {"anchor", QString::fromLatin1(slot.anchor)},
+        {"custom", false}, {"slotIndex", slotIndex}
+    };
+}
+
+QVariantMap ThrowablesEngine::resolveThrowPair(
+    const QString &senderPlatform, const QString &senderId,
+    const QString &targetPlatform, const QString &targetId) const
+{
+    const auto resolveAspect = [this, &senderPlatform, &senderId,
+                                &targetPlatform, &targetId](const QString &aspect) {
+        QVariantMap from = resolvePlayerCoordinates(senderPlatform, senderId, aspect, 0);
+        QVariantMap to = resolvePlayerCoordinates(targetPlatform, targetId, aspect, 1);
+        const double dx = from.value("xPct").toDouble() - to.value("xPct").toDouble();
+        const double dy = from.value("yPct").toDouble() - to.value("yPct").toDouble();
+        if (std::sqrt(dx * dx + dy * dy) < 22.0) {
+            const QVector<PositionSlot> &slots =
+                aspect == "9:16" ? kPortraitSlots : kLandscapeSlots;
+            if (!to.value("custom").toBool()) {
+                const int fromIndex = std::max(0, from.value("slotIndex").toInt());
+                const int alternate =
+                    (fromIndex + slots.size() / 2) % slots.size();
+                const PositionSlot &slot = slots.at(alternate);
+                to = {
+                    {"xPct", slot.xPct}, {"yPct", slot.yPct},
+                    {"anchor", QString::fromLatin1(slot.anchor)},
+                    {"custom", false}, {"slotIndex", alternate}
+                };
+            } else {
+                to.insert("xPct", from.value("xPct").toDouble() < 50.0 ? 80.0 : 20.0);
+                to.insert("yPct", from.value("yPct").toDouble() < 50.0 ? 72.0 : 28.0);
+            }
+        }
+        return QVariantMap{{"from", from}, {"to", to}};
+    };
+    return {
+        {"16:9", resolveAspect("16:9")},
+        {"9:16", resolveAspect("9:16")}
+    };
 }
 
 QVariantMap ThrowablesEngine::queueStatus() const
@@ -496,9 +639,10 @@ bool ThrowablesEngine::load()
     const QJsonObject root = document.object();
     const int schemaVersion = root.value("version").toInt();
     if (parseError.error != QJsonParseError::NoError || !document.isObject() ||
-        (schemaVersion != 1 && schemaVersion != 2) ||
+        (schemaVersion < 1 || schemaVersion > 3) ||
         !root.value("items").isArray() || !root.value("settings").isObject() ||
-        (schemaVersion == 2 && !root.value("history").isArray())) {
+        (schemaVersion >= 2 && !root.value("history").isArray()) ||
+        (schemaVersion >= 3 && !root.value("positions").isObject())) {
         storageError_ = QStringLiteral("Invalid Throwables store: %1")
                             .arg(parseError.errorString());
         emit persistenceError(storageError_);
@@ -540,7 +684,7 @@ bool ThrowablesEngine::load()
         loadedItems.push_back(restoredItem);
     }
     QVariantList loadedHistory;
-    if (schemaVersion == 2) {
+    if (schemaVersion >= 2) {
         const QJsonArray rows = root.value("history").toArray();
         if (rows.size() > kMaximumHistoryEntries) {
             storageError_ = "Throwables history exceeds the 2000 entry limit.";
@@ -565,6 +709,35 @@ bool ThrowablesEngine::load()
         }
     }
     history_ = loadedHistory;
+    QVariantMap loadedPositions;
+    if (schemaVersion >= 3) {
+        const QVariantMap storedPositions = root.value("positions").toObject().toVariantMap();
+        if (storedPositions.size() > kMaximumCustomPositions) {
+            storageError_ = "Throwables custom positions exceed the 500 entry limit.";
+            emit persistenceError(storageError_);
+            return false;
+        }
+        for (auto it = storedPositions.cbegin(); it != storedPositions.cend(); ++it) {
+            const QVariantMap position = it.value().toMap();
+            const QString platform = normalizedPlatform(position.value("platform").toString());
+            const QString userId = position.value("platformUserId").toString().trimmed();
+            const QVariantMap landscape = position.value("landscape").toMap();
+            const QVariantMap portrait = position.value("portrait").toMap();
+            if (platform.isEmpty() || userId.isEmpty() || userId.size() > 128 ||
+                playerKey(platform, userId) != it.key() ||
+                !validPositionCoordinates(landscape) ||
+                !validPositionCoordinates(portrait) ||
+                position.value("label").toString().size() > 64 ||
+                position.value("updatedAt").toString().isEmpty()) {
+                storageError_ = QStringLiteral("Invalid custom Throwables position: %1")
+                                    .arg(it.key());
+                emit persistenceError(storageError_);
+                return false;
+            }
+            loadedPositions.insert(it.key(), position);
+        }
+    }
+    positions_ = loadedPositions;
     const bool reseedDefaults = loadedItems.isEmpty();
     items_ = reseedDefaults ? defaultItems() : loadedItems;
     settings_ = defaultSettings();
@@ -644,10 +817,11 @@ bool ThrowablesEngine::save()
     }
 
     QJsonObject root;
-    root.insert("version", 2);
+    root.insert("version", 3);
     root.insert("items", QJsonArray::fromVariantList(items_));
     root.insert("settings", QJsonObject::fromVariantMap(settings_));
     root.insert("history", QJsonArray::fromVariantList(history_));
+    root.insert("positions", QJsonObject::fromVariantMap(positions_));
     const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
     if (bytes.size() > kMaximumStoreBytes) {
         storageError_ = "Throwables store exceeds the 1 MiB size limit.";
@@ -805,6 +979,81 @@ ThrowablesResult ThrowablesEngine::saveSettings(const QVariantMap &patch)
     return {true, 200, {}, {{"settings", settings_}}};
 }
 
+ThrowablesResult ThrowablesEngine::savePlayerPosition(const QVariantMap &input)
+{
+    const QString rawPlatform = input.value("platform").toString().trimmed();
+    const QString userId = input.value("platformUserId").toString().trimmed();
+    if (rawPlatform.isEmpty() || userId.isEmpty() || userId.size() > 128 ||
+        userId.contains(QRegularExpression("[\\x00-\\x1F\\x7F]"))) {
+        return {false, 400, "missing_player_identity", {}};
+    }
+    const QString normalized = normalizedPlatform(rawPlatform);
+    const QString platform = normalized.isEmpty() ? QStringLiteral("tiktok") : normalized;
+
+    const QString key = playerKey(platform, userId);
+    if (!positions_.contains(key) && positions_.size() >= kMaximumCustomPositions) {
+        return {false, 400, "position_limit_reached", {}};
+    }
+    const QVariantMap landscapeInput = input.value("landscape").toMap();
+    const QVariantMap portraitInput = input.value("portrait").toMap();
+    const double xPct = clampPositionPct(
+        input.contains("xPct") ? input.value("xPct") : landscapeInput.value("xPct"), 20.0);
+    const double yPct = clampPositionPct(
+        input.contains("yPct") ? input.value("yPct") : landscapeInput.value("yPct"), 30.0);
+    const QVariant portraitX = portraitInput.contains("xPct")
+        ? portraitInput.value("xPct") : input.value("xPct");
+    const QVariant portraitY = portraitInput.contains("yPct")
+        ? portraitInput.value("yPct") : input.value("yPct");
+    QString label = input.value("label").toString().trimmed();
+    label = label.left(64);
+
+    const QVariantMap position = {
+        {"platform", platform},
+        {"platformUserId", userId},
+        {"label", label},
+        {"landscape", QVariantMap{
+            {"xPct", xPct}, {"yPct", yPct}
+        }},
+        {"portrait", QVariantMap{
+            {"xPct", clampPositionPct(portraitX, 24.0)},
+            {"yPct", clampPositionPct(portraitY, 28.0)}
+        }},
+        {"updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}
+    };
+    const QVariantMap previous = positions_;
+    positions_.insert(key, position);
+    if (!save()) {
+        positions_ = previous;
+        return {false, 500, "persistence_failed", {}};
+    }
+    emit stateChanged();
+    return {true, 200, {}, {{"position", position}}};
+}
+
+ThrowablesResult ThrowablesEngine::removePlayerPosition(const QVariantMap &input)
+{
+    const QString rawPlatform = input.value("platform").toString().trimmed();
+    const QString userId = input.value("platformUserId").toString().trimmed();
+    if (rawPlatform.isEmpty() || userId.isEmpty() || userId.size() > 128 ||
+        userId.contains(QRegularExpression("[\\x00-\\x1F\\x7F]"))) {
+        return {false, 400, "missing_player_identity", {}};
+    }
+    const QString normalized = normalizedPlatform(rawPlatform);
+    const QString platform = normalized.isEmpty() ? QStringLiteral("tiktok") : normalized;
+    const QString key = playerKey(platform, userId);
+    if (!positions_.contains(key)) {
+        return {true, 200, {}, {{"removed", false}}};
+    }
+    const QVariantMap previous = positions_;
+    positions_.remove(key);
+    if (!save()) {
+        positions_ = previous;
+        return {false, 500, "persistence_failed", {}};
+    }
+    emit stateChanged();
+    return {true, 200, {}, {{"removed", true}}};
+}
+
 ThrowablesResult ThrowablesEngine::triggerTestThrow(const QVariantMap &input)
 {
     const QString itemId = input.value("itemId", "bom").toString().trimmed();
@@ -879,7 +1128,8 @@ ThrowablesResult ThrowablesEngine::triggerTestThrow(const QVariantMap &input)
         }},
         {"pointsSpent", 0},
         {"senderBalanceAfter", QVariant()},
-        {"positions", QVariantMap{}},
+        {"positions", resolveThrowPair(
+            senderPlatform, senderId, targetPlatform, targetId)},
         {"settingsSnapshot", QVariantMap{
             {"layoutMode", settings_.value("layoutMode")},
             {"overlayScale", settings_.value("overlayScale")},

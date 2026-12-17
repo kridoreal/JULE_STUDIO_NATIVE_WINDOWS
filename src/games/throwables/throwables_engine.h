@@ -31,6 +31,7 @@ public:
                                 const QString &itemId = {}, const QString &search = {},
                                 bool includeTests = true) const;
     QVariantMap historyStats() const;
+    QVariantMap customPositions() const;
     QVariantMap settings() const;
     QString storageError() const;
 
@@ -40,6 +41,8 @@ public:
     ThrowablesResult resetItems();
     ThrowablesResult saveSettings(const QVariantMap &patch);
     ThrowablesResult triggerTestThrow(const QVariantMap &input);
+    ThrowablesResult savePlayerPosition(const QVariantMap &input);
+    ThrowablesResult removePlayerPosition(const QVariantMap &input);
 
 signals:
     void stateChanged();
@@ -52,6 +55,12 @@ private:
     bool enqueueEvent(const QVariantMap &event, int priority, QString &reason);
     void pumpQueue();
     void completeEvent(const QString &eventId);
+    QVariantMap resolvePlayerCoordinates(
+        const QString &platform, const QString &platformUserId,
+        const QString &aspect, int preferredOffset) const;
+    QVariantMap resolveThrowPair(
+        const QString &senderPlatform, const QString &senderId,
+        const QString &targetPlatform, const QString &targetId) const;
     bool load();
     bool save();
     QVariantMap validateItem(const QVariantMap &input, const QVariantMap *existing,
@@ -61,6 +70,7 @@ private:
     QString filePath_;
     QVariantList items_;
     QVariantList history_;
+    QVariantMap positions_;
     QVariantMap settings_;
     QVector<QVariantMap> queue_;
     QHash<QString, QVariantMap> activeEvents_;

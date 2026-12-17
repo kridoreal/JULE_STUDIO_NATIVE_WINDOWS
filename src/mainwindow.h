@@ -128,8 +128,10 @@ private:
     QPlainTextEdit *mediaSharePreview_ = nullptr;
     QPlainTextEdit *throwablesEditor_ = nullptr;
     QPlainTextEdit *throwablesSettingsEditor_ = nullptr;
+    QPlainTextEdit *throwablesPositionEditor_ = nullptr;
     QPlainTextEdit *throwablesHistory_ = nullptr;
     QListWidget *throwablesItems_ = nullptr;
+    QListWidget *throwablesPositions_ = nullptr;
     QPlainTextEdit *quizQuestions_ = nullptr;
     QPlainTextEdit *quizPreview_ = nullptr;
     QLineEdit *labirinUsername_ = nullptr;
