@@ -115,6 +115,84 @@ void validateTtsSettings(const QVariantMap &settings)
     }
 }
 
+void validateSingerSettings(const QVariantMap &settings)
+{
+    const QStringList allowedKeys = {
+        "enabled", "eventToggles", "filterBadWords", "badWordsList",
+        "minGiftCoins", "maxCommentLength", "likeBatchThreshold",
+        "likeCooldownSec"
+    };
+    for (auto it = settings.cbegin(); it != settings.cend(); ++it) {
+        if (!allowedKeys.contains(it.key())) {
+            fail("Singer settings contain an unsupported field.");
+        }
+    }
+
+    const auto validateBoolean = [&settings](const QString &key) {
+        if (settings.contains(key) &&
+            settings.value(key).metaType().id() != QMetaType::Bool) {
+            fail("Singer toggle must be a boolean.");
+        }
+    };
+    validateBoolean("enabled");
+    validateBoolean("filterBadWords");
+    if (settings.contains("eventToggles")) {
+        const QVariant value = settings.value("eventToggles");
+        if (value.metaType().id() != QMetaType::QVariantMap) {
+            fail("Singer event toggles must be an object.");
+        }
+        const QVariantMap toggles = value.toMap();
+        const QStringList allowedToggles = {
+            "chat", "gift", "follow", "subscriber", "share", "like"
+        };
+        for (auto it = toggles.cbegin(); it != toggles.cend(); ++it) {
+            if (!allowedToggles.contains(it.key()) ||
+                it.value().metaType().id() != QMetaType::Bool) {
+                fail("Singer event toggle is invalid.");
+            }
+        }
+    }
+
+    const auto validateInteger = [&settings](
+        const QString &key, int minimum, int maximum) {
+        if (settings.contains(key) &&
+            !integerInRange(settings.value(key), minimum, maximum)) {
+            fail("Singer numeric setting is outside the supported range.");
+        }
+    };
+    validateInteger("minGiftCoins", 0, 1000000000);
+    validateInteger("maxCommentLength", 1, 500);
+    validateInteger("likeBatchThreshold", 1, 1000000);
+    validateInteger("likeCooldownSec", 0, 3600);
+
+    if (!settings.contains("badWordsList")) return;
+    const QVariant wordsValue = settings.value("badWordsList");
+    if (wordsValue.metaType().id() != QMetaType::QStringList &&
+        wordsValue.metaType().id() != QMetaType::QVariantList) {
+        fail("Singer bad-word filter must be a list.");
+    }
+    const QVariantList entries = wordsValue.toList();
+    const QStringList stringEntries = wordsValue.toStringList();
+    const int count = wordsValue.metaType().id() == QMetaType::QStringList
+        ? stringEntries.size()
+        : entries.size();
+    if (count > 100) {
+        fail("Singer bad-word filter contains too many entries.");
+    }
+    for (int index = 0; index < count; ++index) {
+        const QVariant entry = wordsValue.metaType().id() == QMetaType::QStringList
+            ? QVariant(stringEntries.at(index))
+            : entries.at(index);
+        if (entry.metaType().id() != QMetaType::QString) {
+            fail("Singer bad-word filter entries must be strings.");
+        }
+        validateText(entry.toString(), 40, "Singer bad-word filter entry");
+        if (entry.toString().trimmed().isEmpty()) {
+            fail("Singer bad-word filter entries cannot be empty.");
+        }
+    }
+}
+
 void validateSettings(const AppSettings &settings)
 {
     validateText(settings.tiktokUsername, 128, "TikTok username");
@@ -153,6 +231,7 @@ void validateSettings(const AppSettings &settings)
         fail("Voice speed is not supported.");
     }
     validateTtsSettings(settings.ttsSettings);
+    validateSingerSettings(settings.singerSettings);
 }
 
 QString readString(
@@ -259,7 +338,8 @@ AppSettings SettingsStore::load() const
         "geminiModel",
         "geminiTtsVoice",
         "voiceSpeed",
-        "ttsSettings"
+        "ttsSettings",
+        "singerSettings"
     });
 
     AppSettings settings;
@@ -279,6 +359,13 @@ AppSettings SettingsStore::load() const
         }
         settings.ttsSettings =
             values.value("ttsSettings").toObject().toVariantMap();
+    }
+    if (values.contains("singerSettings")) {
+        if (!values.value("singerSettings").isObject()) {
+            fail("Singer settings must be an object.");
+        }
+        settings.singerSettings =
+            values.value("singerSettings").toObject().toVariantMap();
     }
     validateSettings(settings);
     return settings;
@@ -312,6 +399,11 @@ void SettingsStore::save(const AppSettings &settings) const
     if (!settings.ttsSettings.isEmpty()) {
         savedValues.insert(
             "ttsSettings", QJsonObject::fromVariantMap(settings.ttsSettings));
+    }
+    if (!settings.singerSettings.isEmpty()) {
+        savedValues.insert(
+            "singerSettings",
+            QJsonObject::fromVariantMap(settings.singerSettings));
     }
     const QJsonObject root = {
         {"schemaVersion", kSchemaVersion},

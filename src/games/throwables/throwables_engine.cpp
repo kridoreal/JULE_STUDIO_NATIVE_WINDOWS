@@ -1463,7 +1463,7 @@ ThrowablesResult ThrowablesEngine::completePaidThrow(
     const QString transactionId = reservation.value("transactionId").toString();
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const QString createdAt =
-        QDateTime::fromMSecsSinceEpoch(now, Qt::UTC).toString(Qt::ISODateWithMs);
+        QDateTime::fromMSecsSinceEpoch(now, QTimeZone::UTC).toString(Qt::ISODateWithMs);
     const int pointsSpent = selectedItem.value("price").toInt();
     const QVariantMap eventItem = {
         {"id", selectedItem.value("id")},
@@ -1732,7 +1732,7 @@ ThrowablesResult ThrowablesEngine::triggerTestThrow(const QVariantMap &input)
             {"showSenderBadge", settings_.value("showSenderBadge")},
             {"showTargetBadge", settings_.value("showTargetBadge")}
         }},
-        {"createdAt", QDateTime::fromMSecsSinceEpoch(now, Qt::UTC).toString(Qt::ISODateWithMs)},
+        {"createdAt", QDateTime::fromMSecsSinceEpoch(now, QTimeZone::UTC).toString(Qt::ISODateWithMs)},
         {"timestamp", now}
     };
     const QVariantMap historyEntry = {

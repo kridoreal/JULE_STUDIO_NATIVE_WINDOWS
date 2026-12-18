@@ -1,6 +1,7 @@
 #pragma once
 
 #include "credential_store.h"
+#include "bot_chat_responder.h"
 #include "games/labirin/labirin_game_engine.h"
 #include "games/labirin/labirin_history_store.h"
 #include "games/mediashare/media_share_engine.h"
@@ -15,12 +16,17 @@
 #include "games/tts/tts_engine.h"
 #include "games/warzone/warzone_engine.h"
 #include "games/interaction_war/interaction_war_engine.h"
+#include "games/interaction_war/interaction_war_store.h"
 #include "games/story/story_engine.h"
+#include "games/story/story_generator.h"
+#include "games/story/story_store.h"
 #include "games/singer/singer_engine.h"
 #include "games/singer/singer_audio_player.h"
 
 #include <QHash>
 #include <QObject>
+#include <QPointer>
+#include <QQueue>
 #include <QSet>
 #include <QTcpServer>
 #include <QTimer>
@@ -59,7 +65,10 @@ public:
     void setVotingEngine(games::VotingEngine *votingEngine);
     void setMediaShareEngine(games::MediaShareEngine *mediaShareEngine);
     void setThrowablesEngine(games::ThrowablesEngine *throwablesEngine);
+    void setInteractionWarStore(games::InteractionWarStore *store);
+    void setStoryStore(games::StoryStore *store);
     void setHostedCloudClient(HostedCloudClient *hostedCloudClient);
+    void handleLiveBridgeEvent(const QString &type, const QVariantMap &payload);
 
 private:
     struct HttpRequest
@@ -86,7 +95,24 @@ private:
     void serveChatSimulation(
         QTcpSocket *socket,
         const QByteArray &body,
-        bool botRoute = false);
+        bool botRoute = false,
+        bool liveEvent = false);
+    bool rememberLiveCommandEvent(
+        const QString &platform,
+        const QString &eventId);
+    bool routeLiveChat(const QVariantMap &payload);
+    bool maybeGenerateAiReply(
+        const QString &platform,
+        const QString &userId,
+        const QString &userName,
+        const QString &message,
+        const QString &eventId,
+        bool simulation = false);
+    void publishBotReply(
+        const QString &platform,
+        const QString &eventId,
+        const QString &userName,
+        const QString &message);
     void serveLiveState(
         QTcpSocket *socket,
         bool headOnly);
@@ -97,7 +123,19 @@ private:
     void applyTtsPointReward(
         const QVariantMap &identity,
         const games::TtsAnswerResult &answer,
-        const QString &eventId);
+        const QString &eventId,
+        std::function<void(bool, QVariantMap, QString)> completion = {});
+    void applyHostedGamePointReward(
+        const QVariantMap &reward,
+        const QString &game);
+    void processInteractionWarCommand(
+        const QString &command,
+        const QString &platform,
+        const QString &platformUserId,
+        const QString &username,
+        const QString &displayName,
+        const QString &eventId,
+        std::function<void(const games::InteractionWarOperation &, bool)> completion);
     void serveLabirinAction(QTcpSocket *socket, const QByteArray &body);
     void serveSiapaAction(QTcpSocket *socket, const QByteArray &body);
     void serveQuizAction(QTcpSocket *socket, const QByteArray &body);
@@ -136,16 +174,22 @@ private:
     games::SiapaEngine *siapaEngine_ = nullptr;
     games::QuizEngine *quizEngine_ = nullptr;
     games::VotingEngine *votingEngine_ = nullptr;
+    QMetaObject::Connection votingRewardConnection_;
     games::MediaShareEngine *mediaShareEngine_ = nullptr;
     games::ThrowablesEngine *throwablesEngine_ = nullptr;
+    games::InteractionWarStore *interactionWarStore_ = nullptr;
+    games::StoryStore *storyStore_ = nullptr;
     HostedCloudClient *hostedCloudClient_ = nullptr;
     WindowsSapiTts windowsSapiTts_;
     LiveBridgeManager liveBridgeManager_;
+    BotChatResponder botChatResponder_;
     SpeechTranscriptionManager speechTranscriptionManager_;
     games::TtsEngine ttsEngine_;
     games::WarzoneEngine warzoneEngine_;
     games::InteractionWarEngine interactionWarEngine_;
     games::StoryEngine storyEngine_;
+    games::StoryGenerator storyGenerator_;
+    QPointer<QTcpSocket> pendingStoryGenerationSocket_;
     games::SingerEngine singerEngine_;
     games::SingerAudioPlayer singerAudioPlayer_;
     QMetaObject::Connection throwablesSettingsConnection_;
@@ -162,9 +206,18 @@ private:
     QSet<QTcpSocket *> chatEventStreams_;
     QSet<QTcpSocket *> mediaShareEventStreams_;
     QSet<QTcpSocket *> throwablesEventStreams_;
+    QSet<QString> processedLiveCommandEventIds_;
+    QQueue<QString> processedLiveCommandEventOrder_;
     QVector<QVariantMap> chatMessages_;
+    QVariantMap liveEventCounts_;
+    QString liveSessionId_;
+    QString liveLastEventType_;
+    qint64 liveLastEventAt_ = 0;
+    qint64 liveViewerCount_ = 0;
+    bool liveViewerCountAvailable_ = false;
     quint64 eventSequence_ = 0;
     QString errorString_;
+    bool aiCredentialWarningLogged_ = false;
 };
 
 } // namespace jule

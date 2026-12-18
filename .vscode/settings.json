@@ -1,0 +1,13 @@
+{
+  "cmake.useCMakePresets": "never",
+  "cmake.generator": "Visual Studio 18 2026",
+  "cmake.platform": "x64",
+  "cmake.toolset": "v145,host=x64",
+  "cmake.buildDirectory": "${workspaceFolder}/build",
+  "cmake.buildType": "Release",
+  "cmake.configureArgs": [
+    "-DCMAKE_PREFIX_PATH=${env:QT_ROOT_DIR}"
+  ],
+  "cmake.configureOnOpen": false,
+  "cmake.configureOnEdit": false
+}

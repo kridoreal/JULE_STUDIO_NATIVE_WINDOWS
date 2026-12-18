@@ -3,6 +3,7 @@
 #include <QAudioFormat>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMediaDevices>
@@ -91,7 +92,11 @@ bool SpeechTranscriptionManager::start(
     process_->setProcessEnvironment(environment);
     const QString script = QDir(QCoreApplication::applicationDirPath())
         .filePath("speech-sidecar/deepgram_relay.js");
-    process_->start("node", {script});
+    const QString bundledNode = QDir(QCoreApplication::applicationDirPath())
+        .filePath("node.exe");
+    process_->start(
+        QFileInfo(bundledNode).isFile() ? bundledNode : QStringLiteral("node"),
+        {script});
     if (!process_->waitForStarted(5000)) {
         stop();
         setError("Deepgram relay Node.js gagal dimulai.");

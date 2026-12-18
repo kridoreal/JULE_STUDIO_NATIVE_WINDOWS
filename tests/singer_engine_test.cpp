@@ -12,6 +12,8 @@ private slots:
     void resumesQueuedSpeechAfterCompletionWhilePaused();
     void skipsCurrentSpeechWithoutClearingQueue();
     void filtersAndDeduplicatesLiveChat();
+    void appliesEventTogglesAndBadWordSettings();
+    void deduplicatesCommentsPerPlatformIdentity();
     void boundsQueuedLiveChatToRecentMessages();
     void routesPlatformSpecificLiveAnnouncements();
     void batchesLiveLikes();
@@ -112,6 +114,77 @@ void SingerEngineTest::filtersAndDeduplicatesLiveChat()
     QCOMPARE(speechRequests.size(), 1);
     QCOMPARE(speechRequests.at(0).at(0).toString(),
              QString("Viewer berkomentar: Halo semua"));
+}
+
+void SingerEngineTest::appliesEventTogglesAndBadWordSettings()
+{
+    jule::games::SingerEngine engine;
+    QSignalSpy speechRequests(
+        &engine, &jule::games::SingerEngine::speechRequested);
+    QVERIFY(speechRequests.isValid());
+
+    const auto configured = engine.configureSettings({
+        {"eventToggles", QVariantMap{{"chat", false}}},
+        {"filterBadWords", true},
+        {"badWordsList", QStringList{"spoiler"}}
+    });
+    QVERIFY(configured.success);
+    engine.handleLiveEvent("chat", {
+        {"platform", "tiktok"},
+        {"eventId", "toggle-off"},
+        {"platformUserId", "viewer"},
+        {"authorName", "Viewer"},
+        {"message", "Halo"}
+    });
+    QCOMPARE(speechRequests.size(), 0);
+
+    QVERIFY(engine.configureSettings({
+        {"eventToggles", QVariantMap{{"chat", true}}}
+    }).success);
+    engine.handleLiveEvent("chat", {
+        {"platform", "tiktok"},
+        {"eventId", "filtered"},
+        {"platformUserId", "viewer"},
+        {"authorName", "Viewer"},
+        {"message", "Ini spoiler"}
+    });
+    QCOMPARE(speechRequests.size(), 0);
+
+    QVERIFY(engine.configureSettings({{"filterBadWords", false}}).success);
+    engine.handleLiveEvent("chat", {
+        {"platform", "tiktok"},
+        {"eventId", "filter-disabled"},
+        {"platformUserId", "viewer"},
+        {"authorName", "Viewer"},
+        {"message", "Ini spoiler"}
+    });
+    QCOMPARE(speechRequests.size(), 1);
+}
+
+void SingerEngineTest::deduplicatesCommentsPerPlatformIdentity()
+{
+    jule::games::SingerEngine engine;
+    QSignalSpy speechRequests(
+        &engine, &jule::games::SingerEngine::speechRequested);
+
+    const QVariantMap tiktokChat{
+        {"platform", "tiktok"},
+        {"eventId", "tiktok-event"},
+        {"platformUserId", "same-user-id"},
+        {"authorName", "Viewer"},
+        {"message", "Halo"}
+    };
+    engine.handleLiveEvent("chat", tiktokChat);
+    QVariantMap youtubeChat = tiktokChat;
+    youtubeChat.insert("platform", "youtube");
+    youtubeChat.insert("eventId", "youtube-event");
+    engine.handleLiveEvent("chat", youtubeChat);
+
+    QCOMPARE(speechRequests.size(), 1);
+    QCOMPARE(engine.publicState().value("queueSize").toInt(), 1);
+    QCOMPARE(engine.publicState().value("queue").toList().first().toMap()
+                 .value("text").toString(),
+             QString("Viewer berkomentar: Halo"));
 }
 
 void SingerEngineTest::boundsQueuedLiveChatToRecentMessages()

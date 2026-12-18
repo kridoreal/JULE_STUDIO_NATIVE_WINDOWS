@@ -1,8 +1,10 @@
 #include "warzone_engine.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QUuid>
 
 #include <algorithm>
 
@@ -45,6 +47,7 @@ WarzoneOperation WarzoneEngine::start(const QString &initiator)
     }
     reset();
     initiator_ = initiator.trimmed().isEmpty() ? "Streamer" : initiator.trimmed();
+    sessionId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     status_ = "lobby";
     countdown_ = 60;
     timer_.start();
@@ -52,7 +55,11 @@ WarzoneOperation WarzoneEngine::start(const QString &initiator)
     return {true, {}, "JULE WARZONE dibuka. Ketik !join untuk mendaftar."};
 }
 
-WarzoneOperation WarzoneEngine::join(const QString &username)
+WarzoneOperation WarzoneEngine::join(
+    const QString &username,
+    const QString &platform,
+    const QString &platformUserId,
+    const QString &eventId)
 {
     if (status_ != "lobby") {
         return {false, "lobby_closed", "Pendaftaran Warzone sudah ditutup."};
@@ -84,9 +91,13 @@ WarzoneOperation WarzoneEngine::join(const QString &username)
             .arg(index + 1, 3, 10, QLatin1Char('0')),
         QString::fromLatin1(character.name),
         QString::fromLatin1(character.color),
+        platform.trimmed().toLower(),
+        platformUserId.trimmed(),
+        eventId.trimmed(),
         true,
         0
     });
+    awardPoints(players_.last(), 10, QStringLiteral("join"));
     emit stateChanged();
     return {true, {}, QString("%1 bergabung ke Warzone.").arg(name)};
 }
@@ -108,6 +119,7 @@ WarzoneOperation WarzoneEngine::reset()
     timer_.stop();
     status_ = "idle";
     initiator_.clear();
+    sessionId_.clear();
     players_.clear();
     eliminated_.clear();
     killFeed_.clear();
@@ -178,9 +190,52 @@ void WarzoneEngine::onTick()
         if (countdown_ <= 0) {
             status_ = "champion";
             timer_.stop();
+            for (const Player &player : players_) {
+                if (player.alive) {
+                    awardPoints(player, 500, QStringLiteral("champion"));
+                    break;
+                }
+            }
         }
     }
     emit stateChanged();
+}
+
+void WarzoneEngine::awardPoints(
+    const Player &player,
+    int amount,
+    const QString &stage)
+{
+    if (player.platformUserId.isEmpty() ||
+        (player.platform != QStringLiteral("youtube") &&
+         player.platform != QStringLiteral("tiktok") &&
+         player.platform != QStringLiteral("simulasi"))) {
+        return;
+    }
+    const QByteArray idempotencyMaterial = QStringList{
+        sessionId_, stage, player.platform, player.platformUserId
+    }.join(QLatin1Char('\n')).toUtf8();
+    const QString idempotencyKey =
+        QStringLiteral("native:warzone:%1").arg(QString::fromLatin1(
+            QCryptographicHash::hash(
+                idempotencyMaterial, QCryptographicHash::Sha256).toHex()));
+    emit pointReward({
+        {"identity", QVariantMap{
+            {"platform", player.platform},
+            {"platformUserId", player.platformUserId},
+            {"username", player.username.toLower()
+                .replace(QRegularExpression("\\s+"), "_")},
+            {"displayName", player.username}
+        }},
+        {"amount", amount},
+        {"source", "warzone"},
+        {"description", stage == QStringLiteral("join")
+            ? QStringLiteral("Bergabung ke Jule Warzone")
+            : QStringLiteral("Juara Jule Warzone")},
+        {"eventId", idempotencyKey},
+        {"idempotencyKey", idempotencyKey},
+        {"providerEventId", player.joinEventId}
+    });
 }
 
 void WarzoneEngine::beginBattle()

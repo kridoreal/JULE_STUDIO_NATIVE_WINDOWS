@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   normalizeTikTokEvent,
+  normalizeTikTokViewerCount,
   normalizeYouTubeItem
 } = require("./event_normalizer");
 
@@ -47,6 +48,16 @@ test("normalizes TikTok follow, share, and batched likes", () => {
   assert.equal(normalizeTikTokEvent("unknown", {}), null);
 });
 
+test("normalizes TikTok viewer counts from room and audience payloads", () => {
+  assert.equal(normalizeTikTokViewerCount({ viewerCount: "128" }), 128);
+  assert.equal(normalizeTikTokViewerCount({ user_count: 7 }), 7);
+  assert.equal(
+    normalizeTikTokViewerCount({ data: { user_count: "27" } }),
+    27
+  );
+  assert.equal(normalizeTikTokViewerCount({ viewerCount: -1 }), null);
+});
+
 test("normalizes YouTube chat, paid messages, stickers, and memberships", () => {
   const events = normalizeYouTubeItem({
     liveChatTextMessageRenderer: {
@@ -77,6 +88,9 @@ test("normalizes YouTube chat, paid messages, stickers, and memberships", () => 
                    ["chat", "gift", "gift", "member"]);
   assert.equal(events[0].payload.message, "Hai");
   assert.equal(events[1].payload.giftName, "Super Chat");
+  assert.equal(events[1].payload.giftType, "superchat");
+  assert.equal(events[1].payload.amount, "Rp10.000");
+  assert.equal(events[1].payload.coinValue, undefined);
   assert.equal(events[2].payload.giftName, "Super Sticker");
   assert.equal(events[3].payload.tier, "Member baru");
 });

@@ -12,6 +12,7 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QUuid>
 #include <QUrl>
 #include <QVector>
 
@@ -491,7 +492,7 @@ QVariantMap buildCrossword(QVariantList &entries)
         if (current.isEmpty()) {
             candidates.push_back({
                 center,
-                center - answer.size() / 2,
+                center - static_cast<int>(answer.size() / 2),
                 false,
                 0
             });
@@ -672,7 +673,11 @@ TtsEngine::TtsEngine(QObject *parent)
             beginRound();
             emit stateChanged();
         } else if (status_ == "round_transition" && active_) {
-            advanceRound();
+            if (pendingAnswers_.isEmpty()) {
+                advanceRound();
+            } else {
+                phaseTimer_.start(250);
+            }
         }
     });
     completionTimer_.setSingleShot(true);
@@ -681,6 +686,7 @@ TtsEngine::TtsEngine(QObject *parent)
         status_ = "idle";
         theme_.clear();
         answers_.clear();
+        pendingAnswers_.clear();
         sharedLetters_.clear();
         grid_.clear();
         leaderboard_.clear();
@@ -821,6 +827,7 @@ TtsOperation TtsEngine::start(const QString &theme)
     }
     completionTimer_.stop();
     phaseTimer_.stop();
+    sessionId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     theme_ = selectedTheme;
     themeSource_ = "host";
     themeOptions_.clear();
@@ -837,6 +844,7 @@ TtsOperation TtsEngine::start(const QString &theme)
     leaderboardSolved_.clear();
     leaderboard_.clear();
     lastWinner_.clear();
+    pendingAnswers_.clear();
     usedAnswers_.clear();
     if (!beginRound()) {
         emit stateChanged();
@@ -855,6 +863,7 @@ TtsOperation TtsEngine::startThemeSession()
     completionTimer_.stop();
     timer_.stop();
     phaseTimer_.stop();
+    sessionId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     active_ = true;
     paused_ = false;
     pausedStatus_.clear();
@@ -870,6 +879,7 @@ TtsOperation TtsEngine::startThemeSession()
     roundExpired_ = false;
     secondsRemaining_ = 0;
     answers_.clear();
+    pendingAnswers_.clear();
     usedAnswers_.clear();
     sharedLetters_.clear();
     grid_.clear();
@@ -1210,10 +1220,12 @@ TtsOperation TtsEngine::stop()
     geminiApiKey_.clear();
     geminiModel_.clear();
     status_ = "idle";
+    sessionId_.clear();
     answers_.clear();
     sharedLetters_.clear();
     grid_.clear();
     lastWinner_.clear();
+    pendingAnswers_.clear();
     emit stateChanged();
     return {true, {}, "Game TTS dihentikan."};
 }
@@ -1230,6 +1242,7 @@ TtsOperation TtsEngine::reset()
     geminiApiKey_.clear();
     geminiModel_.clear();
     status_ = "idle";
+    sessionId_.clear();
     theme_.clear();
     themeSource_.clear();
     themeOptions_.clear();
@@ -1248,6 +1261,7 @@ TtsOperation TtsEngine::reset()
     leaderboardScores_.clear();
     leaderboardSolved_.clear();
     lastWinner_.clear();
+    pendingAnswers_.clear();
     emit stateChanged();
     return {true, {}, "Game TTS direset."};
 }
@@ -1275,6 +1289,10 @@ TtsOperation TtsEngine::resume()
     status_ = pausedStatus_;
     pausedStatus_.clear();
     if (status_ == "round_playing") timer_.start();
+    else if (status_ == "round_transition") {
+        phaseTimer_.start(
+            settings_.value("roundTransitionSeconds").toInt() * 1000);
+    }
     emit stateChanged();
     return {true, {}, "Game TTS dilanjutkan."};
 }
@@ -1284,6 +1302,10 @@ TtsOperation TtsEngine::nextRound()
     if (!active_ ||
         (status_ != "round_playing" && status_ != "round_transition")) {
         return {false, "tts_not_active", "Game TTS tidak aktif."};
+    }
+    if (!pendingAnswers_.isEmpty()) {
+        return {false, "tts_rewards_pending",
+                "Tunggu konfirmasi hadiah sebelum melanjutkan ronde."};
     }
     if (round_ >= kTotalRounds && status_ == "round_playing") {
         return {false, "tts_round_limit", "Semua ronde TTS telah dimainkan."};
@@ -1308,6 +1330,10 @@ TtsOperation TtsEngine::regenerateRound()
         return {false, "tts_round_has_solved_answers",
                 "Puzzle tidak dapat dibuat ulang setelah ada jawaban benar."};
     }
+    if (!pendingAnswers_.isEmpty()) {
+        return {false, "tts_rewards_pending",
+                "Tunggu konfirmasi hadiah sebelum membuat ulang puzzle."};
+    }
 
     timer_.stop();
     phaseTimer_.stop();
@@ -1324,6 +1350,11 @@ TtsOperation TtsEngine::advanceRound()
 {
     if (!active_ || status_ != "round_transition") {
         return {false, "tts_not_transitioning", "Ronde TTS belum selesai."};
+    }
+    if (!pendingAnswers_.isEmpty()) {
+        phaseTimer_.start(250);
+        return {false, "tts_rewards_pending",
+                "Ronde menunggu konfirmasi hadiah poin."};
     }
     phaseTimer_.stop();
     if (round_ >= kTotalRounds) {
@@ -1358,12 +1389,23 @@ TtsAnswerResult TtsEngine::processChatAnswer(
     const QString &username,
     const QString &message)
 {
+    const TtsAnswerResult answer = prepareChatAnswer(username, message);
+    if (!answer.correct || !commitChatAnswer(answer)) {
+        return {};
+    }
+    return answer;
+}
+
+TtsAnswerResult TtsEngine::prepareChatAnswer(
+    const QString &username,
+    const QString &message)
+{
     if (!active_ || paused_ || status_ != "round_playing") {
         return {};
     }
     const QString normalizedMessage = normalizedAnswer(message);
     for (const QVariant &entry : answers_) {
-        QVariantMap answer = entry.toMap();
+        const QVariantMap answer = entry.toMap();
         if (answer.value("solved").toBool()) continue;
         const QString expected = answer.value("answer").toString();
         if (normalizedMessage != normalizeText(expected) ||
@@ -1371,64 +1413,122 @@ TtsAnswerResult TtsEngine::processChatAnswer(
             continue;
         }
 
-        const int points = answer.value("points").toInt();
         const QString wordId = answer.value("wordId").toString();
-        answer.insert("solved", true);
-        answer.insert("solvedBy", username);
-        for (qsizetype index = 0; index < answers_.size(); ++index) {
-            if (answers_.at(index).toMap().value("answer").toString() == expected) {
-                answers_[index] = answer;
-                break;
-            }
+        if (pendingAnswers_.contains(wordId)) {
+            return {};
         }
-        const int score = leaderboardScores_.value(username, 0) + points;
-        leaderboardScores_.insert(username, score);
-        leaderboardSolved_.insert(username, leaderboardSolved_.value(username, 0) + 1);
-        lastWinner_ = {
-            {"username", username},
-            {"answer", expected},
-            {"points", points},
-            {"round", round_},
-            {"wordId", wordId}
-        };
-        QVariantList entries;
-        for (auto it = leaderboardScores_.constBegin();
-             it != leaderboardScores_.constEnd(); ++it) {
-            entries.push_back(QVariantMap{
-                {"username", it.key()},
-                {"points", it.value()},
-                {"totalPoints", it.value()},
-                {"solved", leaderboardSolved_.value(it.key(), 0)}
-            });
-        }
-        std::sort(entries.begin(), entries.end(), [](const QVariant &left, const QVariant &right) {
-            return left.toMap().value("points").toInt() >
-                   right.toMap().value("points").toInt();
-        });
-        leaderboard_ = entries;
-        const bool allSolved = std::all_of(
-            answers_.cbegin(), answers_.cend(), [](const QVariant &candidate) {
-                return candidate.toMap().value("solved").toBool();
-            });
-        if (allSolved) {
-            timer_.stop();
-            phaseTimer_.start(
-                settings_.value("roundTransitionSeconds").toInt() * 1000);
-            status_ = "round_transition";
-            roundExpired_ = false;
-        }
-        emit stateChanged();
-        return {
+        const TtsAnswerResult result{
             true,
             username,
             expected,
-            points,
+            answer.value("points").toInt(),
             wordId,
             theme_,
-            round_
+            round_,
+            sessionId_
         };
+        pendingAnswers_.insert(wordId, result);
+        return result;
     }
     return {};
+}
+
+bool TtsEngine::commitChatAnswer(const TtsAnswerResult &answer)
+{
+    const auto pending = pendingAnswers_.constFind(answer.wordId);
+    if (!answer.correct || answer.wordId.isEmpty() ||
+        pending == pendingAnswers_.cend() ||
+        pending->username != answer.username ||
+        pending->answer != answer.answer ||
+        pending->round != answer.round ||
+        pending->theme != answer.theme ||
+        pending->sessionId != answer.sessionId ||
+        answer.round != round_ ||
+        answer.theme != theme_ ||
+        answer.sessionId != sessionId_ ||
+        !active_ ||
+        (status_ != "round_playing" && status_ != "round_transition" &&
+         !(status_ == "paused" && pausedStatus_ == "round_playing"))) {
+        return false;
+    }
+
+    bool answerFound = false;
+    for (qsizetype index = 0; index < answers_.size(); ++index) {
+        QVariantMap word = answers_.at(index).toMap();
+        if (word.value("wordId").toString() != answer.wordId ||
+            word.value("solved").toBool()) {
+            continue;
+        }
+        word.insert("solved", true);
+        word.insert("solvedBy", answer.username);
+        answers_[index] = word;
+        answerFound = true;
+        break;
+    }
+    if (!answerFound) {
+        pendingAnswers_.remove(answer.wordId);
+        return false;
+    }
+    pendingAnswers_.remove(answer.wordId);
+
+    const int score =
+        leaderboardScores_.value(answer.username, 0) + answer.points;
+    leaderboardScores_.insert(answer.username, score);
+    leaderboardSolved_.insert(
+        answer.username,
+        leaderboardSolved_.value(answer.username, 0) + 1);
+    lastWinner_ = {
+        {"username", answer.username},
+        {"answer", answer.answer},
+        {"points", answer.points},
+        {"round", answer.round},
+        {"wordId", answer.wordId}
+    };
+    QVariantList entries;
+    for (auto it = leaderboardScores_.constBegin();
+         it != leaderboardScores_.constEnd(); ++it) {
+        entries.push_back(QVariantMap{
+            {"username", it.key()},
+            {"points", it.value()},
+            {"totalPoints", it.value()},
+            {"solved", leaderboardSolved_.value(it.key(), 0)}
+        });
+    }
+    std::sort(entries.begin(), entries.end(), [](const QVariant &left, const QVariant &right) {
+        return left.toMap().value("points").toInt() >
+               right.toMap().value("points").toInt();
+    });
+    leaderboard_ = entries;
+    const bool allSolved = std::all_of(
+        answers_.cbegin(), answers_.cend(), [](const QVariant &candidate) {
+            return candidate.toMap().value("solved").toBool();
+        });
+    if (allSolved) {
+        timer_.stop();
+        if (status_ == "paused") {
+            phaseTimer_.stop();
+            pausedStatus_ = "round_transition";
+        } else {
+            phaseTimer_.start(
+                settings_.value("roundTransitionSeconds").toInt() * 1000);
+            status_ = "round_transition";
+        }
+        roundExpired_ = false;
+    }
+    emit stateChanged();
+    return true;
+}
+
+void TtsEngine::cancelChatAnswer(const TtsAnswerResult &answer)
+{
+    const auto pending = pendingAnswers_.constFind(answer.wordId);
+    if (pending != pendingAnswers_.cend() &&
+        pending->username == answer.username &&
+        pending->round == answer.round &&
+        pending->theme == answer.theme &&
+        pending->sessionId == answer.sessionId) {
+        pendingAnswers_.remove(answer.wordId);
+    }
 }
 
 bool TtsEngine::isActive() const
@@ -1671,7 +1771,7 @@ QVariantMap TtsEngine::overlayState() const
         {"timer", status_ == "round_transition" ? phaseSeconds : secondsRemaining_},
         {"roundDuration", settings_.value("roundSeconds")},
         {"transitionDuration", phaseSeconds},
-        {"pausedPhase", status_ == "paused" ? QStringLiteral("round_playing") : QString()},
+        {"pausedPhase", status_ == "paused" ? pausedStatus_ : QString()},
         {"statusMessage", roundStatusMessage_.isEmpty()
              ? QStringLiteral("Jawab kata berdasarkan petunjuk di live chat.")
              : roundStatusMessage_}

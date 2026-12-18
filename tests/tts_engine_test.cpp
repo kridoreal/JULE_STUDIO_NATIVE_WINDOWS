@@ -17,6 +17,8 @@ class TtsEngineTest final : public QObject
 private slots:
     void startsAnswersAndPauses();
     void awardsCorrectAnswers();
+    void commitsPreparedAnswersOnlyAfterConfirmation();
+    void resumesIntoTransitionAfterPreparedLastAnswer();
     void capsRoundsAtTen();
     void collectsAndVotesForThemes();
     void suppliesConfiguredWordCountsForEverySupportedTheme();
@@ -76,6 +78,7 @@ void TtsEngineTest::awardsCorrectAnswers()
     QVERIFY(!answer.wordId.isEmpty());
     QCOMPARE(answer.theme, QString("makanan indonesia"));
     QCOMPARE(answer.round, 1);
+    QVERIFY(!answer.sessionId.isEmpty());
     const QVariantMap overlay = engine.overlayState();
     QCOMPARE(overlay.value("mode").toString(), QString("tts"));
     QCOMPARE(overlay.value("type").toString(), QString("tts_success"));
@@ -105,6 +108,64 @@ void TtsEngineTest::awardsCorrectAnswers()
     QVERIFY(!leaderboard.isEmpty());
     QCOMPARE(leaderboard.first().toMap().value("username").toString(),
              QString("viewer"));
+}
+
+void TtsEngineTest::commitsPreparedAnswersOnlyAfterConfirmation()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.start("makanan indonesia").success);
+
+    const auto pending = engine.prepareChatAnswer("viewer", "SATE");
+    QVERIFY(pending.correct);
+    QVERIFY(!pending.sessionId.isEmpty());
+    QVERIFY(engine.publicState().value("leaderboard").toList().isEmpty());
+    const QVariantList answers =
+        engine.publicState().value("answers").toList();
+    const auto sate = std::find_if(
+        answers.cbegin(), answers.cend(), [](const QVariant &entry) {
+            return entry.toMap().value("answer").toString() == QString("SATE");
+        });
+    QVERIFY(sate != answers.cend());
+    QVERIFY(!sate->toMap().value("solved").toBool());
+    QVERIFY(!engine.prepareChatAnswer("other-viewer", "SATE").correct);
+    QVERIFY(!engine.commitChatAnswer(
+        jule::games::TtsAnswerResult{}));
+
+    engine.cancelChatAnswer(pending);
+    QVERIFY(!engine.commitChatAnswer(pending));
+    const auto retry = engine.prepareChatAnswer("viewer", "SATE");
+    QVERIFY(retry.correct);
+    QVERIFY(engine.commitChatAnswer(retry));
+    QCOMPARE(engine.publicState().value("leaderboard").toList()
+                 .first().toMap().value("username").toString(),
+             QString("viewer"));
+}
+
+void TtsEngineTest::resumesIntoTransitionAfterPreparedLastAnswer()
+{
+    jule::games::TtsEngine engine;
+    QVERIFY(engine.start("makanan indonesia").success);
+    const QVariantList answers =
+        engine.publicState().value("answers").toList();
+    QVERIFY(answers.size() > 1);
+    for (qsizetype index = 0; index + 1 < answers.size(); ++index) {
+        QVERIFY(engine.processChatAnswer(
+            "viewer",
+            answers.at(index).toMap().value("answer").toString()).correct);
+    }
+
+    const QString finalAnswer =
+        answers.last().toMap().value("answer").toString();
+    const auto pending = engine.prepareChatAnswer("viewer", finalAnswer);
+    QVERIFY(pending.correct);
+    QVERIFY(engine.pause().success);
+    QVERIFY(engine.commitChatAnswer(pending));
+    QCOMPARE(engine.publicState().value("status").toString(), QString("paused"));
+    QCOMPARE(engine.overlayState().value("pausedPhase").toString(),
+             QString("round_transition"));
+    QVERIFY(engine.resume().success);
+    QCOMPARE(engine.publicState().value("status").toString(),
+             QString("round_transition"));
 }
 
 void TtsEngineTest::capsRoundsAtTen()

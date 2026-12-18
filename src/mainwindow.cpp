@@ -8,6 +8,7 @@
 #include <QFrame>
 #include <QFont>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHash>
 #include <QIcon>
 #include <QJsonArray>
@@ -55,6 +56,9 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
       settings_(settingsStore_.load()),
       labirinHistoryStore_(QDir(appDataDirectory_).filePath("labirin-history.json")),
       siapaHistoryStore_(QDir(appDataDirectory_).filePath("siapa-history.json")),
+      interactionWarStore_(
+          QDir(appDataDirectory_).filePath("interaction-war.json")),
+      storyStore_(QDir(appDataDirectory_).filePath("stories.json")),
       quizQuestionGenerator_(
           QDir(appDataDirectory_).filePath("quiz-questions.json")),
       mediaShareEngine_(
@@ -81,6 +85,8 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     });
     siapaEngine_.setHistoryStore(&siapaHistoryStore_);
     localServer_.setSiapaEngine(&siapaEngine_);
+    localServer_.setInteractionWarStore(&interactionWarStore_);
+    localServer_.setStoryStore(&storyStore_);
     localServer_.setQuizEngine(&quizEngine_);
     localServer_.setVotingEngine(&votingEngine_);
     localServer_.setMediaShareEngine(&mediaShareEngine_);
@@ -112,18 +118,25 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
     navigation_->setObjectName("navigation");
     navigation_->setFixedWidth(220);
     navigation_->addItems({
-        tr("Ringkasan"),
+        tr("Pusat Siaran"),
         tr("Live & Platform"),
-        tr("Games & Commands"),
+        tr("Hadiah"),
+        tr("Aktivitas & Notifikasi"),
+        tr("Chat Live"),
+        tr("Game Interaktif"),
         tr("Siapa"),
         tr("Tebak Kata"),
         tr("TTS"),
         tr("Singer"),
         tr("Voting"),
+        tr("Peringkat & Poin"),
+        tr("Interaction War"),
+        tr("Efek Throwables"),
+        tr("Audio & Transkripsi"),
         tr("Media Share"),
-        tr("Throwables"),
         tr("OBS Overlays"),
-        tr("Pengaturan")
+        tr("Pengaturan"),
+        tr("Log & Diagnostik")
     });
 
     pages_ = new QStackedWidget(root);
@@ -138,14 +151,50 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
         },
         true));
     pages_->addWidget(createLivePage());
+    pages_->addWidget(createPage(
+        tr("Hadiah"),
+        tr("Riwayat hadiah live belum dipindahkan sepenuhnya."),
+        {
+            tr("Event gift live dinormalisasi oleh bridge dan dapat digunakan oleh sink fitur yang sudah tersedia."),
+            tr("Aliran hadiah, replay, dan riwayat cloud masih menunggu parity.")
+        }));
+    pages_->addWidget(createPage(
+        tr("Aktivitas & Notifikasi"),
+        tr("Ringkasan event dan notifikasi tersedia melalui status live serta server loopback."),
+        {
+            tr("Gunakan halaman Live untuk status koneksi dan jumlah event."),
+            tr("Riwayat notifikasi lintas fitur cloud belum dipindahkan.")
+        }));
+    pages_->addWidget(createLivePage());
     pages_->addWidget(createGamesPage());
     pages_->addWidget(createSiapaPage());
     pages_->addWidget(createQuizPage());
     pages_->addWidget(createTtsPage());
     pages_->addWidget(createSingerPage());
     pages_->addWidget(createVotingPage());
-    pages_->addWidget(createMediaSharePage());
+    pages_->addWidget(createPage(
+        tr("Peringkat & Poin"),
+        tr("Peringkat lokal dan saldo cloud tersedia di beberapa game native."),
+        {
+            tr("Leaderboards Labirin dan Siapa disimpan dari riwayat lokal."),
+            tr("Sinkronisasi peringkat lintas tenant dan riwayat poin umum belum dipindahkan.")
+        }));
+    pages_->addWidget(createPage(
+        tr("Interaction War"),
+        tr("Interaction War tersedia melalui engine dan API native."),
+        {
+            tr("Pengaturan, riwayat, deduplikasi, dan debit/refund berbayar memiliki tes domain."),
+            tr("Panel kontrol desktop khusus masih menunggu penyelesaian parity UI.")
+        }));
     pages_->addWidget(createThrowablesPage());
+    pages_->addWidget(createPage(
+        tr("Audio & Transkripsi"),
+        tr("Windows SAPI, Singer, dan fondasi transkripsi Deepgram tersedia."),
+        {
+            tr("Pengaturan kredensial disimpan melalui Windows Credential Manager."),
+            tr("Pemilihan perangkat, playback lanjutan, dan transkripsi realtime end-to-end masih menunggu parity.")
+        }));
+    pages_->addWidget(createMediaSharePage());
     pages_->addWidget(createPage(
         tr("OBS Overlays"),
         tr("Aset web disajikan server loopback; kompatibilitas saat ini mencakup HTTP dan SSE."),
@@ -154,6 +203,13 @@ MainWindow::MainWindow(QString appDataDirectory, QWidget *parent)
             tr("WebSocket dan seluruh kontrak backend lama belum dipindahkan.")
         }));
     pages_->addWidget(createSettingsPage());
+    pages_->addWidget(createPage(
+        tr("Log & Diagnostik"),
+        tr("Log aplikasi dan status startup dipertahankan oleh DiagnosticLog native."),
+        {
+            tr("Log dibatasi satu file 1 MiB, satu arsip rotasi, dan retensi 14 hari."),
+            tr("Konten pesan/log, rahasia, dan dump memori tidak disimpan.")
+        }));
 
     layout->addWidget(navigation_);
     layout->addWidget(pages_, 1);
@@ -305,10 +361,17 @@ QWidget *MainWindow::createLivePage()
     platform->addItem(tr("TikTok"), "tiktok");
     platform->addItem(tr("YouTube"), "youtube");
     auto *target = new QLineEdit(page);
-    target->setText(settings_.tiktokUsername);
+    target->setText(settings_.tiktokUsername.isEmpty()
+        ? QStringLiteral("ciduk_warrior")
+        : settings_.tiktokUsername);
     target->setPlaceholderText(tr("Username TikTok atau URL/Video ID YouTube"));
     auto *status = new QLabel(tr("Live bridge belum dimulai."), page);
     status->setWordWrap(true);
+    auto *viewerCount = new QLabel(tr("Belum tersedia dari provider"), page);
+    auto *session = new QLabel(tr("Belum ada sesi live"), page);
+    auto *lastEvent = new QLabel(tr("Belum ada event"), page);
+    auto *eventSummary = new QLabel(tr("Belum ada event masuk"), page);
+    eventSummary->setWordWrap(true);
     auto *start = new QPushButton(tr("Mulai live"), page);
     auto *stop = new QPushButton(tr("Hentikan live"), page);
     stop->setEnabled(false);
@@ -322,44 +385,147 @@ QWidget *MainWindow::createLivePage()
     buttons->addWidget(stop);
     buttons->addStretch(1);
     layout->addLayout(buttons);
-    layout->addWidget(status);
+    auto *monitor = new QFormLayout();
+    monitor->addRow(tr("Koneksi"), status);
+    monitor->addRow(tr("Penonton"), viewerCount);
+    monitor->addRow(tr("Sesi"), session);
+    monitor->addRow(tr("Event terakhir"), lastEvent);
+    monitor->addRow(tr("Event diterima"), eventSummary);
+    layout->addLayout(monitor);
     layout->addStretch(1);
 
     connect(platform, &QComboBox::currentIndexChanged, this,
             [platform, target, &settings = settings_](int) {
         if (platform->currentData().toString() == "tiktok") {
-            target->setText(settings.tiktokUsername);
+            target->setText(settings.tiktokUsername.isEmpty()
+                ? QStringLiteral("ciduk_warrior")
+                : settings.tiktokUsername);
         } else {
-            target->setText(settings.ytChannelLiveId);
+            target->setText(settings.ytChannelLiveId.isEmpty()
+                ? QStringLiteral("9RUmf4ebmqs")
+                : settings.ytChannelLiveId);
         }
     });
 
-    const auto postLive = [this, status, stop, start](const QString &path,
-                                                       const QByteArray &body) {
+    const auto refreshLive = [this, status, viewerCount, session, lastEvent,
+                              eventSummary, start, stop] {
         QNetworkRequest request(
-            QUrl(QStringLiteral("http://127.0.0.1:%1").arg(localServer_.port()) + path));
-        request.setHeader(QNetworkRequest::ContentTypeHeader,
-                          QStringLiteral("application/json"));
-        QNetworkReply *reply = networkAccessManager_->post(request, body);
+            QUrl(QStringLiteral("http://127.0.0.1:%1/api/live/state")
+                     .arg(localServer_.port())));
+        QNetworkReply *reply = networkAccessManager_->get(request);
         connect(reply, &QNetworkReply::finished, this,
-                [this, reply, status, stop, start, path] {
+                [reply, status, viewerCount, session, lastEvent,
+                 eventSummary, start, stop] {
             const QJsonObject payload =
                 QJsonDocument::fromJson(reply->readAll()).object();
-            status->setText(payload.value("message").toString(
-                payload.value("success").toBool()
-                    ? tr("Live bridge berjalan.")
-                    : tr("Live bridge gagal.")));
-            const bool running = path == "/api/live/start"
-                ? payload.value("success").toBool()
-                : false;
-            start->setEnabled(!running);
+            if (reply->error() != QNetworkReply::NoError ||
+                payload.isEmpty()) {
+                status->setText(tr("Status live tidak dapat dimuat: %1")
+                                    .arg(reply->errorString()));
+                reply->deleteLater();
+                return;
+            }
+            const QString state = payload.value("status").toString();
+            const QString platform = payload.value("platform").toString();
+            const QHash<QString, QString> stateLabels{
+                {"idle", tr("Belum dimulai")},
+                {"starting", tr("Memulai koneksi")},
+                {"connected", tr("Terhubung")},
+                {"reconnecting", tr("Menyambungkan ulang")},
+                {"restarting", tr("Memulai ulang bridge")},
+                {"disconnected", tr("Terputus")},
+                {"error", tr("Gagal")}
+            };
+            const QString stateLabel =
+                stateLabels.value(state, tr("Status tidak diketahui"));
+            const QString error = payload.value("error").toString();
+            status->setText(
+                error.isEmpty()
+                    ? QStringLiteral("%1 — %2").arg(
+                          platform.isEmpty() ? tr("Live") : platform.toUpper(),
+                          stateLabel)
+                    : QStringLiteral("%1 — %2: %3").arg(
+                          platform.isEmpty() ? tr("Live") : platform.toUpper(),
+                          stateLabel,
+                          error));
+            const QJsonValue count = payload.value("viewerCount");
+            viewerCount->setText(
+                count.isDouble()
+                    ? QString::number(count.toVariant().toLongLong())
+                    : tr("Belum tersedia dari provider"));
+            const QString sessionId = payload.value("sessionId").toString();
+            session->setText(sessionId.isEmpty()
+                ? tr("Belum ada sesi live")
+                : sessionId);
+            const qint64 eventTimestamp =
+                payload.value("lastEventAt").toVariant().toLongLong();
+            const QString eventType =
+                payload.value("lastEventType").toString();
+            lastEvent->setText(eventTimestamp > 0
+                ? QStringLiteral("%1 — %2").arg(
+                      eventType,
+                      QDateTime::fromMSecsSinceEpoch(eventTimestamp)
+                          .toLocalTime().toString(Qt::ISODate))
+                : tr("Belum ada event"));
+            QStringList eventLines;
+            const QJsonObject counts = payload.value("eventCounts").toObject();
+            for (auto it = counts.constBegin(); it != counts.constEnd(); ++it) {
+                eventLines.push_back(
+                    QStringLiteral("%1: %2").arg(it.key()).arg(it.value().toInt()));
+            }
+            eventSummary->setText(eventLines.isEmpty()
+                ? tr("Belum ada event masuk")
+                : eventLines.join(QStringLiteral(" · ")));
+            const bool running = payload.value("running").toBool();
+            start->setEnabled(!running || state == "error");
             stop->setEnabled(running);
             reply->deleteLater();
         });
     };
+    auto *refreshTimer = new QTimer(page);
+    refreshTimer->setInterval(1500);
+    connect(refreshTimer, &QTimer::timeout, page,
+            [this, page, refreshLive] {
+        if (pages_->currentWidget() == page) {
+            refreshLive();
+        }
+    });
+    refreshTimer->start();
+
+    const auto postLive = [this, status, start, stop, refreshLive](
+                              const QString &path,
+                              const QByteArray &body) {
+        QNetworkRequest request(
+            QUrl(QStringLiteral("http://127.0.0.1:%1").arg(localServer_.port()) +
+                 path));
+        request.setHeader(QNetworkRequest::ContentTypeHeader,
+                          QStringLiteral("application/json"));
+        QNetworkReply *reply = networkAccessManager_->post(request, body);
+        connect(reply, &QNetworkReply::finished, this,
+                [reply, status, start, stop, path, refreshLive] {
+            const QJsonObject response =
+                QJsonDocument::fromJson(reply->readAll()).object();
+            if (reply->error() != QNetworkReply::NoError ||
+                !response.value("success").toBool()) {
+                status->setText(response.value("message").toString(
+                    reply->errorString()));
+                start->setEnabled(true);
+                stop->setEnabled(path == "/api/live/stop");
+            } else if (path == "/api/live/start") {
+                start->setEnabled(false);
+                stop->setEnabled(true);
+            } else {
+                start->setEnabled(true);
+                stop->setEnabled(false);
+            }
+            reply->deleteLater();
+            refreshLive();
+        });
+    };
 
     connect(start, &QPushButton::clicked, this,
-            [platform, target, postLive] {
+            [platform, target, postLive, start] {
+        start->setEnabled(false);
         const QString selected = platform->currentData().toString();
         const QJsonObject body = selected == "tiktok"
             ? QJsonObject{{"platform", "tiktok"},
@@ -370,7 +536,8 @@ QWidget *MainWindow::createLivePage()
                                         QJsonDocument::Compact));
     });
     connect(stop, &QPushButton::clicked, this,
-            [postLive] {
+            [postLive, stop] {
+        stop->setEnabled(false);
         postLive("/api/live/stop", "{}");
     });
     return page;
@@ -633,6 +800,32 @@ QWidget *MainWindow::createSingerPage()
         tr("Antrean diputar melalui Windows SAPI. Tambahkan teks uji untuk memverifikasi suara."),
         page));
 
+    auto *singerEnabled = new QCheckBox(tr("Singer aktif"), page);
+    auto *filterBadWords = new QCheckBox(tr("Filter kata terlarang"), page);
+    auto *chatEvents = new QCheckBox(tr("Baca chat"), page);
+    auto *giftEvents = new QCheckBox(tr("Baca gift"), page);
+    auto *followEvents = new QCheckBox(tr("Baca follow"), page);
+    auto *subscriberEvents = new QCheckBox(tr("Baca membership"), page);
+    auto *shareEvents = new QCheckBox(tr("Baca share"), page);
+    auto *likeEvents = new QCheckBox(tr("Baca like"), page);
+    for (QCheckBox *toggle : {
+             singerEnabled, filterBadWords, chatEvents, giftEvents,
+             followEvents, subscriberEvents, shareEvents, likeEvents}) {
+        toggle->setChecked(true);
+    }
+    auto *settingsLayout = new QGridLayout();
+    settingsLayout->addWidget(singerEnabled, 0, 0);
+    settingsLayout->addWidget(filterBadWords, 0, 1);
+    settingsLayout->addWidget(chatEvents, 1, 0);
+    settingsLayout->addWidget(giftEvents, 1, 1);
+    settingsLayout->addWidget(followEvents, 2, 0);
+    settingsLayout->addWidget(subscriberEvents, 2, 1);
+    settingsLayout->addWidget(shareEvents, 3, 0);
+    settingsLayout->addWidget(likeEvents, 3, 1);
+    auto *saveSingerSettings = new QPushButton(tr("Simpan filter dan event"), page);
+    settingsLayout->addWidget(saveSingerSettings, 4, 0, 1, 2);
+    layout->addLayout(settingsLayout);
+
     auto *username = new QLineEdit(tr("Uji TTS"), page);
     auto *text = new QLineEdit(
         tr("Halo! Antrean Singer Windows berfungsi."), page);
@@ -663,24 +856,53 @@ QWidget *MainWindow::createSingerPage()
     layout->addWidget(status);
     layout->addWidget(preview, 1);
 
-    const auto refresh = [this, status, preview] {
+    const auto refresh = [
+        this, status, preview, singerEnabled, filterBadWords, chatEvents,
+        giftEvents, followEvents, subscriberEvents, shareEvents, likeEvents] {
         QNetworkRequest request(
             QUrl(QStringLiteral("http://127.0.0.1:%1/api/singer/state")
                      .arg(localServer_.port())));
         auto *reply = networkAccessManager_->get(request);
         connect(reply, &QNetworkReply::finished, this,
-                [this, reply, status, preview] {
+                [this, reply, status, preview, singerEnabled,
+                 filterBadWords, chatEvents, giftEvents, followEvents,
+                 subscriberEvents, shareEvents, likeEvents] {
             const QJsonObject state =
                 QJsonDocument::fromJson(reply->readAll()).object();
             if (reply->error() != QNetworkReply::NoError || state.isEmpty()) {
                 status->setText(tr("Status Singer tidak dapat dimuat: %1")
                                     .arg(reply->errorString()));
             } else {
-                status->setText(state.value("paused").toBool()
-                    ? tr("Singer dijeda.")
-                    : tr("Singer aktif."));
+                status->setText(!state.value("enabled").toBool(true)
+                    ? tr("Singer dinonaktifkan.")
+                    : state.value("paused").toBool()
+                        ? tr("Singer dijeda.")
+                        : tr("Singer aktif."));
                 preview->setPlainText(QString::fromUtf8(
                     QJsonDocument(state).toJson(QJsonDocument::Indented)));
+                if (!singerEnabled->property("settingsLoaded").toBool()) {
+                    const QJsonObject settings =
+                        state.value("settings").toObject();
+                    const QJsonObject eventToggles =
+                        settings.value("eventToggles").toObject();
+                    singerEnabled->setChecked(
+                        settings.value("enabled").toBool(true));
+                    filterBadWords->setChecked(
+                        settings.value("filterBadWords").toBool(true));
+                    chatEvents->setChecked(
+                        eventToggles.value("chat").toBool(true));
+                    giftEvents->setChecked(
+                        eventToggles.value("gift").toBool(true));
+                    followEvents->setChecked(
+                        eventToggles.value("follow").toBool(true));
+                    subscriberEvents->setChecked(
+                        eventToggles.value("subscriber").toBool(true));
+                    shareEvents->setChecked(
+                        eventToggles.value("share").toBool(true));
+                    likeEvents->setChecked(
+                        eventToggles.value("like").toBool(true));
+                    singerEnabled->setProperty("settingsLoaded", true);
+                }
             }
             reply->deleteLater();
         });
@@ -735,6 +957,43 @@ QWidget *MainWindow::createSingerPage()
             [sendAction] { sendAction("skip", {}); });
     connect(clear, &QPushButton::clicked, this,
             [sendAction] { sendAction("clear", {}); });
+    connect(saveSingerSettings, &QPushButton::clicked, this,
+            [this, status, refresh, singerEnabled, filterBadWords,
+             chatEvents, giftEvents, followEvents, subscriberEvents,
+             shareEvents, likeEvents] {
+        const QJsonObject body{
+            {"settings", QJsonObject{
+                {"enabled", singerEnabled->isChecked()},
+                {"filterBadWords", filterBadWords->isChecked()},
+                {"eventToggles", QJsonObject{
+                    {"chat", chatEvents->isChecked()},
+                    {"gift", giftEvents->isChecked()},
+                    {"follow", followEvents->isChecked()},
+                    {"subscriber", subscriberEvents->isChecked()},
+                    {"share", shareEvents->isChecked()},
+                    {"like", likeEvents->isChecked()}
+                }}
+            }}
+        };
+        QNetworkRequest request(
+            QUrl(QStringLiteral("http://127.0.0.1:%1/api/singer/settings")
+                     .arg(localServer_.port())));
+        request.setHeader(QNetworkRequest::ContentTypeHeader,
+                          QStringLiteral("application/json"));
+        auto *reply = networkAccessManager_->post(
+            request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, status, refresh] {
+            const QJsonObject payload =
+                QJsonDocument::fromJson(reply->readAll()).object();
+            status->setText(payload.value("message").toString(
+                reply->error() == QNetworkReply::NoError
+                    ? tr("Pengaturan Singer tersimpan.")
+                    : reply->errorString()));
+            reply->deleteLater();
+            refresh();
+        });
+    });
 
     auto *refreshTimer = new QTimer(page);
     refreshTimer->setInterval(2000);
@@ -1799,15 +2058,15 @@ void MainWindow::refreshThrowablesPage()
     QStringList historyRows;
     const QVariantList history = throwablesEngine_.historyEntries(50);
     for (const QVariant &entry : history) {
-        const QVariantMap row = entry.toMap();
+        const QVariantMap historyRow = entry.toMap();
         historyRows.push_back(
             tr("%1 @%2 → @%3 · %4 %5 · %6")
-                .arg(row.value("createdAt").toString(),
-                     row.value("senderUsername").toString(),
-                     row.value("targetUsername").toString(),
-                     row.value("itemIcon").toString(),
-                     row.value("itemName").toString(),
-                     row.value("status").toString()));
+                .arg(historyRow.value("createdAt").toString(),
+                     historyRow.value("senderUsername").toString(),
+                     historyRow.value("targetUsername").toString(),
+                     historyRow.value("itemIcon").toString(),
+                     historyRow.value("itemName").toString(),
+                     historyRow.value("status").toString()));
     }
     throwablesHistory_->setPlainText(
         historyRows.isEmpty()

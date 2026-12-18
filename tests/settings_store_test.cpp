@@ -63,6 +63,19 @@ void SettingsStoreTest::saveAndLoadRoundTrip()
             {"hard", QVariantList{80, 120}}
         }}
     };
+    expected.singerSettings = {
+        {"enabled", false},
+        {"eventToggles", QVariantMap{
+            {"chat", true},
+            {"gift", false}
+        }},
+        {"filterBadWords", true},
+        {"badWordsList", QStringList{"spam", "unsafe"}},
+        {"maxCommentLength", 80},
+        {"minGiftCoins", 10},
+        {"likeBatchThreshold", 60},
+        {"likeCooldownSec", 15}
+    };
 
     store.save(expected);
     const jule::AppSettings actual = store.load();
@@ -90,6 +103,11 @@ void SettingsStoreTest::saveAndLoadRoundTrip()
              QString("makanan indonesia"));
     QCOMPARE(actual.ttsSettings.value("rewardRanges").toMap()
                  .value("hard").toList().at(1).toInt(), 120);
+    QCOMPARE(actual.singerSettings.value("enabled").toBool(), false);
+    QCOMPARE(actual.singerSettings.value("eventToggles").toMap()
+                 .value("gift").toBool(), false);
+    QCOMPARE(actual.singerSettings.value("badWordsList").toStringList(),
+             QStringList({"spam", "unsafe"}));
 }
 
 void SettingsStoreTest::rejectsUnknownFields()

@@ -16,6 +16,7 @@ struct AppSettings
     QString geminiTtsVoice = "Kore";
     QString voiceSpeed = "normal";
     QVariantMap ttsSettings;
+    QVariantMap singerSettings;
 };
 
 class SettingsStore final

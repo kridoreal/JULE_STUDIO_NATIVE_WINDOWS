@@ -1,11 +1,31 @@
 const EventEmitter = require("events");
 const axios = require("axios");
-const { normalizeTikTokEvent, normalizeYouTubeItem } =
+const {
+  normalizeTikTokEvent,
+  normalizeTikTokViewerCount,
+  normalizeYouTubeItem
+} =
   require("./event_normalizer");
+const { createYouTubePollLoop, getRetryDelayMs } =
+  require("./youtube_poll_loop");
+const { getTikTokRetryDelayMs } = require("./tiktok_reconnect");
+const { parseYouTubeLivePage } = require("./youtube_live_page");
 
+const TIKTOK_STABLE_CONNECTION_MS = 30000;
 let tiktokConnection = null;
-let youtubeTimer = null;
+let youtubePollLoop = null;
 let stopped = false;
+let tiktokTarget = "";
+let tiktokConnectionType = null;
+let tiktokReconnectTimer = null;
+let tiktokStableTimer = null;
+let tiktokRetryAttempt = 0;
+let tiktokGeneration = 0;
+let youtubeTarget = "";
+let youtubeReconnectTimer = null;
+let youtubeRetryAttempt = 0;
+let youtubeSession = null;
+let youtubeConnected = false;
 
 function send(type, payload = {}) {
   process.stdout.write(JSON.stringify({ type, payload }) + "\n");
@@ -21,27 +41,123 @@ function cleanTikTokUsername(raw) {
 }
 
 async function startTikTok(username) {
-  const clean = cleanTikTokUsername(username);
-  if (!clean) throw new Error("TikTok username required");
+  tiktokTarget = cleanTikTokUsername(username);
+  if (!tiktokTarget) throw new Error("TikTok username required");
   const moduleExport = await import("tiktok-live-connector");
-  const Connection =
+  tiktokConnectionType =
     moduleExport.WebcastPushConnection ||
     moduleExport.TikTokLiveConnection ||
     moduleExport.default?.WebcastPushConnection ||
     moduleExport.default?.TikTokLiveConnection;
-  if (!Connection) throw new Error("TikTok live connector export was not found");
-  tiktokConnection = new Connection(clean, { processInitialData: false, enableExtendedGiftInfo: true });
-  tiktokConnection.on("connected", (state) => send("live-status", { platform: "tiktok", connected: true, roomId: state?.roomId }));
+  if (!tiktokConnectionType) {
+    throw new Error("TikTok live connector export was not found");
+  }
+  await connectTikTok();
+}
+
+function scheduleTikTokReconnect(error, connection, generation, waitingForLive = false) {
+  if (stopped || !tiktokTarget ||
+      tiktokReconnectTimer !== null ||
+      (connection && generation !== tiktokGeneration)) {
+    return;
+  }
+  if (tiktokStableTimer !== null) {
+    clearTimeout(tiktokStableTimer);
+    tiktokStableTimer = null;
+  }
+  if (connection && tiktokConnection === connection) {
+    tiktokConnection = null;
+    tiktokGeneration += 1;
+    Promise.resolve(connection.disconnect()).catch(() => {});
+  }
+  tiktokRetryAttempt += 1;
+  const retryInMs = getTikTokRetryDelayMs(
+    tiktokRetryAttempt - 1,
+    waitingForLive
+  );
+  send("live-status", {
+    platform: "tiktok",
+    connected: false,
+    reconnecting: true
+  });
+  send("live-retry", {
+    platform: "tiktok",
+    attempt: tiktokRetryAttempt,
+    retryInMs,
+    message: error?.message || String(error || "TikTok disconnected.")
+  });
+  tiktokReconnectTimer = setTimeout(() => {
+    tiktokReconnectTimer = null;
+    connectTikTok().catch((connectError) => {
+      scheduleTikTokReconnect(connectError);
+    });
+  }, retryInMs);
+}
+
+async function connectTikTok() {
+  if (stopped || !tiktokTarget || !tiktokConnectionType) return;
+  const generation = ++tiktokGeneration;
+  const connection = new tiktokConnectionType(tiktokTarget, {
+    processInitialData: false,
+    enableExtendedGiftInfo: true
+  });
+  tiktokConnection = connection;
+  connection.on("connected", (state) => {
+    if (generation !== tiktokGeneration || tiktokConnection !== connection) return;
+    if (tiktokStableTimer !== null) clearTimeout(tiktokStableTimer);
+    tiktokStableTimer = setTimeout(() => {
+      if (generation === tiktokGeneration && tiktokConnection === connection) {
+        tiktokRetryAttempt = 0;
+      }
+      tiktokStableTimer = null;
+    }, TIKTOK_STABLE_CONNECTION_MS);
+    send("live-status", {
+      platform: "tiktok",
+      connected: true,
+      roomId: state?.roomId
+    });
+    const viewerCount = normalizeTikTokViewerCount(connection.roomInfo);
+    if (viewerCount !== null) {
+      send("viewer-count", { platform: "tiktok", count: viewerCount });
+    }
+  });
   for (const eventType of ["chat", "gift", "follow", "share", "like"]) {
-    tiktokConnection.on(eventType, (data) => {
+    connection.on(eventType, (data) => {
+      if (generation !== tiktokGeneration || tiktokConnection !== connection) return;
       const payload = normalizeTikTokEvent(eventType, data);
       if (payload) send(eventType, payload);
     });
   }
-  tiktokConnection.on("roomUser", (data) => send("viewer-count", { platform: "tiktok", count: data?.viewerCount || 0 }));
-  tiktokConnection.on("disconnected", () => send("live-status", { platform: "tiktok", connected: false }));
-  tiktokConnection.on("error", (error) => send("live-error", { platform: "tiktok", message: error?.message || String(error) }));
-  await tiktokConnection.connect();
+  connection.on("roomUser", (data) => {
+    if (generation !== tiktokGeneration || tiktokConnection !== connection) return;
+    const count = normalizeTikTokViewerCount(data);
+    if (count !== null) send("viewer-count", { platform: "tiktok", count });
+  });
+  connection.on("disconnected", (info) => {
+    scheduleTikTokReconnect(
+      new Error(info?.reason || "TikTok connection closed."),
+      connection,
+      generation
+    );
+  });
+  connection.on("streamEnd", () => {
+    scheduleTikTokReconnect(
+      new Error("TikTok live ended; waiting for the account's next live."),
+      connection,
+      generation,
+      true
+    );
+  });
+  connection.on("error", (error) => {
+    if (generation !== tiktokGeneration || tiktokConnection !== connection) return;
+    const message = error?.message || error?.exception?.message || String(error);
+    send("live-warning", { platform: "tiktok", message });
+  });
+  try {
+    await connection.connect();
+  } catch (error) {
+    scheduleTikTokReconnect(error, connection, generation);
+  }
 }
 
 function extractYouTubeVideoId(raw) {
@@ -72,64 +188,184 @@ async function resolveYouTubeLiveId(raw) {
 }
 
 async function startYouTube(input) {
-  const videoId = await resolveYouTubeLiveId(input);
-  const livePage = await axios.get(`https://www.youtube.com/live_chat?v=${videoId}`, {
-    headers: { "User-Agent": "Mozilla/5.0", "Accept-Language": "en-US,en;q=0.9" },
-    timeout: 10000
-  });
-  const html = String(livePage.data || "");
-  const apiKeyMatch = html.match(/["']INNERTUBE_API_KEY["']:\s*["']([^"']+)/);
-  const versionMatch = html.match(/["']clientVersion["']:\s*["']([^"']+)/);
-  const continuationMatch =
-    html.match(/["']continuation["']:\s*["']([^"']+)["']/) ||
-    html.match(/"continuation":"([^"]+)"/) ||
-    html.match(/continuation=([A-Za-z0-9_-]+)/);
-  if (!apiKeyMatch || !continuationMatch) throw new Error("YouTube live chat continuation was not found");
-  let apiKey = apiKeyMatch[1];
-  let clientVersion = versionMatch?.[1] || "2.20260911.01.00";
-  let continuation = continuationMatch[1].replace(/\\u0026/g, "&").replace(/\\x26/g, "&");
-  send("live-status", { platform: "youtube", connected: true, videoId });
+  youtubeTarget = String(input || "").trim();
+  if (!youtubeTarget) throw new Error("YouTube live target is required");
+  await initializeYouTube();
+}
 
-  async function poll() {
-    if (stopped) return;
-    try {
-      const response = await axios.post(
-        `https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?key=${apiKey}`,
-        {
-          context: { client: { clientName: "WEB", clientVersion } },
-          continuation
-        },
-        { headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0" }, timeout: 10000 }
-      );
-      const actions = response.data?.continuationContents?.liveChatContinuation?.actions || [];
+async function fetchYouTubeSession() {
+  const videoId = await resolveYouTubeLiveId(youtubeTarget);
+  const response = await axios.get(`https://www.youtube.com/watch?v=${videoId}`, {
+    headers: { "User-Agent": "Mozilla/5.0", "Accept-Language": "en-US,en;q=0.9" },
+    timeout: 15000,
+    maxRedirects: 5
+  });
+  return parseYouTubeLivePage(String(response.data || ""));
+}
+
+function scheduleYouTubeReconnect(error) {
+  if (stopped || !youtubeTarget || youtubeReconnectTimer !== null) return;
+  youtubeRetryAttempt += 1;
+  const retryInMs = getRetryDelayMs(youtubeRetryAttempt - 1);
+  youtubeConnected = false;
+  send("live-status", {
+    platform: "youtube",
+    connected: false,
+    reconnecting: true,
+    videoId: youtubeSession?.videoId
+  });
+  send("live-retry", {
+    platform: "youtube",
+    attempt: youtubeRetryAttempt,
+    retryInMs,
+    message: error?.message || String(error || "YouTube connection interrupted.")
+  });
+  youtubeReconnectTimer = setTimeout(async () => {
+    youtubeReconnectTimer = null;
+    if (youtubePollLoop) {
+      youtubePollLoop.stop();
+      youtubePollLoop = null;
+    }
+    await initializeYouTube();
+  }, retryInMs);
+}
+
+async function initializeYouTube() {
+  if (stopped || !youtubeTarget) return;
+  try {
+    youtubeSession = await fetchYouTubeSession();
+  } catch (error) {
+    scheduleYouTubeReconnect(error);
+    return;
+  }
+  const videoId = youtubeSession.videoId;
+  send("live-session", { platform: "youtube", videoId });
+  if (youtubeSession.viewerCount !== null) {
+    send("viewer-count", {
+      platform: "youtube",
+      count: youtubeSession.viewerCount
+    });
+  }
+  youtubePollLoop = createYouTubePollLoop({
+    poll: async () => {
+      if (!youtubeSession) throw new Error("YouTube live session is not initialized.");
+      let response;
+      try {
+        response = await axios.post(
+          `https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?key=${youtubeSession.apiKey}`,
+          {
+            context: { client: { clientName: "WEB", clientVersion: youtubeSession.clientVersion } },
+            continuation: youtubeSession.continuation
+          },
+          { headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0" }, timeout: 15000 }
+        );
+      } catch (error) {
+        const status = error?.response?.status;
+        if ([400, 403, 404, 410].includes(status)) {
+          youtubeSession = await fetchYouTubeSession();
+        }
+        throw error;
+      }
+      if (stopped) return {};
+      const liveChat = response.data?.continuationContents?.liveChatContinuation;
+      if (!liveChat) {
+        youtubeSession = await fetchYouTubeSession();
+        throw new Error("YouTube returned no active live chat continuation.");
+      }
+      const actions = liveChat.actions || [];
       for (const action of actions) {
         const item = action?.addChatItemAction?.item;
         for (const event of normalizeYouTubeItem(item)) {
           send(event.type, event.payload);
         }
       }
-      const continuations =
-        response.data?.continuationContents?.liveChatContinuation?.continuations || [];
-      const next = continuations.find((entry) => entry?.invalidationContinuationData)
-        ?.invalidationContinuationData?.continuation ||
-        continuations.find((entry) => entry?.timedContinuationData)
-          ?.timedContinuationData?.continuation;
-      if (next) continuation = next;
-    } catch (error) {
-      send("live-error", { platform: "youtube", message: error?.message || String(error) });
+      const continuations = liveChat.continuations || [];
+      const next = continuations.find((entry) =>
+        entry?.invalidationContinuationData?.continuation) ||
+        continuations.find((entry) => entry?.timedContinuationData?.continuation) ||
+        continuations.find((entry) => entry?.reloadContinuationData?.continuation);
+      const nextData = next?.invalidationContinuationData ||
+        next?.timedContinuationData ||
+        next?.reloadContinuationData;
+      if (!nextData?.continuation) {
+        youtubeSession = await fetchYouTubeSession();
+        throw new Error("YouTube live chat continuation was not returned");
+      }
+      youtubeSession.continuation = nextData.continuation;
+      const viewerCountText = liveChat.viewerCountText?.simpleText ||
+        liveChat.viewerCountText?.runs?.map((run) => run?.text || "").join("");
+      const viewerCount = viewerCountText
+        ? Number(viewerCountText.replace(/[^\d]/g, ""))
+        : youtubeSession.viewerCount;
+      return {
+        delayMs: nextData.timeoutMs,
+        viewerCount: Number.isSafeInteger(viewerCount) ? viewerCount : null
+      };
+    },
+    onPoll: (result) => {
+      if (!stopped) {
+        youtubeRetryAttempt = 0;
+        if (!youtubeConnected) {
+          youtubeConnected = true;
+          send("live-status", {
+            platform: "youtube",
+            connected: true,
+            videoId: youtubeSession?.videoId || videoId
+          });
+        }
+        if (result?.viewerCount !== null && result?.viewerCount !== undefined) {
+          send("viewer-count", {
+            platform: "youtube",
+            count: result.viewerCount
+          });
+        }
+      }
+    },
+    onError: (error, retry) => {
+      if (youtubeConnected) {
+        youtubeConnected = false;
+        send("live-status", {
+          platform: "youtube",
+          connected: false,
+          reconnecting: true,
+          videoId: youtubeSession?.videoId || videoId
+        });
+      }
+      youtubeRetryAttempt = retry.attempt;
+      send("live-retry", {
+        platform: "youtube",
+        attempt: retry.attempt,
+        retryInMs: retry.delayMs,
+        message: error?.message || String(error)
+      });
     }
-  }
-  await poll();
-  youtubeTimer = setInterval(poll, 1500);
+  });
+  await youtubePollLoop.start();
 }
 
 async function stop() {
   stopped = true;
-  if (youtubeTimer) clearInterval(youtubeTimer);
-  if (tiktokConnection?.disconnect) {
-    try { tiktokConnection.disconnect(); } catch (_) {}
+  if (tiktokReconnectTimer !== null) {
+    clearTimeout(tiktokReconnectTimer);
+    tiktokReconnectTimer = null;
   }
-  send("live-status", { connected: false });
+  if (tiktokStableTimer !== null) {
+    clearTimeout(tiktokStableTimer);
+    tiktokStableTimer = null;
+  }
+  if (youtubeReconnectTimer !== null) {
+    clearTimeout(youtubeReconnectTimer);
+    youtubeReconnectTimer = null;
+  }
+  if (youtubePollLoop) {
+    youtubePollLoop.stop();
+    youtubePollLoop = null;
+  }
+  if (tiktokConnection?.disconnect) {
+    try { await tiktokConnection.disconnect(); } catch (_) {}
+    tiktokConnection = null;
+  }
+  send("live-status", { platform: tiktokTarget ? "tiktok" : "youtube", connected: false });
   process.exit(0);
 }
 
@@ -151,6 +387,8 @@ process.stdin.on("data", (chunk) => {
         if (command.type === "stop") await stop();
       } catch (error) {
         send("live-error", { platform: command.type?.replace("start-", ""), message: error?.message || String(error) });
+        process.exitCode = 1;
+        process.stdin.pause();
       }
     })();
   }

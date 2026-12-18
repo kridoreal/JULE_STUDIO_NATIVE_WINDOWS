@@ -8,6 +8,8 @@
 #include "games/quiz/quiz_question_generator.h"
 #include "games/siapa/siapa_engine.h"
 #include "games/siapa/siapa_history_store.h"
+#include "games/interaction_war/interaction_war_store.h"
+#include "games/story/story_store.h"
 #include "games/throwables/throwables_engine.h"
 #include "games/voting/voting_engine.h"
 #include "hosted_api_configuration.h"
@@ -83,6 +85,8 @@ private:
     AppSettings settings_;
     labirin::LabirinHistoryStore labirinHistoryStore_;
     games::SiapaHistoryStore siapaHistoryStore_;
+    games::InteractionWarStore interactionWarStore_;
+    games::StoryStore storyStore_;
     labirin::LabirinGameEngine labirinGame_;
     games::SiapaEngine siapaEngine_;
     games::QuizEngine quizEngine_;

@@ -29,6 +29,7 @@ struct TtsAnswerResult
     QString wordId;
     QString theme;
     int round = 0;
+    QString sessionId;
 };
 
 class TtsEngine final : public QObject
@@ -60,6 +61,11 @@ public:
     TtsAnswerResult processChatAnswer(
         const QString &username,
         const QString &message);
+    TtsAnswerResult prepareChatAnswer(
+        const QString &username,
+        const QString &message);
+    bool commitChatAnswer(const TtsAnswerResult &answer);
+    void cancelChatAnswer(const TtsAnswerResult &answer);
     static QVariantMap parseAiPuzzleResponse(
         const QByteArray &responseBody,
         const QStringList &excludedAnswers = {},
@@ -104,6 +110,7 @@ private:
     bool paused_ = false;
     QString pausedStatus_;
     QString status_ = "idle";
+    QString sessionId_;
     QString theme_;
     QString themeSource_;
     QStringList themeOptions_;
@@ -116,6 +123,7 @@ private:
     bool roundExpired_ = false;
     QVariantMap settings_;
     QVariantList answers_;
+    QHash<QString, TtsAnswerResult> pendingAnswers_;
     QSet<QString> usedAnswers_;
     QString sharedLetters_;
     QVariantMap grid_;

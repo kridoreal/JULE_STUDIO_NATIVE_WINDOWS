@@ -1,5 +1,7 @@
 #include "games/labirin/labirin_game_engine.h"
+#include "games/interaction_war/interaction_war_store.h"
 #include "games/siapa/siapa_history_store.h"
+#include "games/story/story_store.h"
 #include "hosted_api_configuration.h"
 #include "hosted_cloud_client.h"
 #include "server/local_compatibility_server.h"
@@ -18,6 +20,7 @@
 #include <QUuid>
 #include <QtTest>
 
+#include <algorithm>
 #include <exception>
 
 namespace {
@@ -101,7 +104,10 @@ class LocalCompatibilityServerTest final : public QObject
 private slots:
     void servesHealthAndOverlayAssets();
     void rejectsSingerSkipWhenIdle();
+    void persistsSingerSettingsAndReportsBotLifecycle();
     void exposesLabirinStateAndActions();
+    void routesAndDeduplicatesLiveGameCommands();
+    void reportsLiveSessionViewersAndEventParity();
     void servesMediaShareQueueActions();
     void requiresCloudSessionForCloudChatCommands();
     void servesThrowablesCatalogAndSettings();
@@ -118,6 +124,7 @@ private slots:
     void streamsOverlayStateOverSse();
     void streamsMediaShareStateOverSse();
     void servesPersistentLabirinStats();
+    void persistsStoryAndInteractionWarFlows();
     void servesSafeLocalConfiguration();
     void refusesCredentialsWithoutPartialSettingsUpdates();
     void storesSecretsOutsideSettingsAndMasksThem();
@@ -184,6 +191,84 @@ void LocalCompatibilityServerTest::rejectsSingerSkipWhenIdle()
              QString("singer_nothing_playing"));
 }
 
+void LocalCompatibilityServerTest::persistsSingerSettingsAndReportsBotLifecycle()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine engine;
+    jule::SettingsStore settingsStore(directory.filePath("settings.json"));
+    jule::AppSettings settings;
+    jule::LocalCompatibilityServer server(
+        engine,
+        directory.path(),
+        nullptr,
+        &settingsStore,
+        &settings);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray botState = sendRequest(
+        server.port(), requestFor(server.port(), "GET", "/api/bot/state"));
+    QVERIFY(botState.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject botStatePayload =
+        QJsonDocument::fromJson(responseBody(botState)).object();
+    QCOMPARE(botStatePayload.value("running").toBool(), false);
+    QCOMPARE(botStatePayload.value("lifecycleState").toString(), QString("idle"));
+
+    const QByteArray aiEnabled = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/bot/ai-response",
+            R"({"enabled":true})"));
+    QVERIFY(aiEnabled.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(settings.aiChatResponsesEnabled, true);
+    const QByteArray aiState = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/bot/ai-response"));
+    QCOMPARE(
+        QJsonDocument::fromJson(responseBody(aiState)).object()
+            .value("enabled").toBool(),
+        true);
+
+    const QByteArray updated = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/singer/settings",
+            R"({"settings":{"enabled":true,"eventToggles":{"chat":false,"gift":true},"filterBadWords":true,"badWordsList":["spam"]}})"));
+    QVERIFY(updated.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject updatedPayload =
+        QJsonDocument::fromJson(responseBody(updated)).object();
+    QCOMPARE(updatedPayload.value("success").toBool(), true);
+    QCOMPARE(updatedPayload.value("settings").toObject()
+                 .value("eventToggles").toObject().value("chat").toBool(),
+             false);
+    QCOMPARE(settings.singerSettings.value("filterBadWords").toBool(), true);
+    QCOMPARE(settingsStore.load().singerSettings.value("badWordsList")
+                 .toStringList(), QStringList{"spam"});
+
+    const QByteArray aiDisabled = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/bot/ai-response",
+            R"({"enabled":false})"));
+    QVERIFY(aiDisabled.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(settings.aiChatResponsesEnabled, false);
+
+    const QByteArray invalid = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/singer/settings",
+            R"({"settings":{"eventToggles":{"chat":"false"}}})"));
+    QVERIFY(invalid.startsWith("HTTP/1.1 400 Bad Request"));
+}
+
 void LocalCompatibilityServerTest::exposesLabirinStateAndActions()
 {
     QTemporaryDir directory;
@@ -223,6 +308,120 @@ void LocalCompatibilityServerTest::exposesLabirinStateAndActions()
     QCOMPARE(botPayload.value("labirinAction").toObject()
         .value("accepted").toBool(), true);
     QCOMPARE(engine.players().count(), 1);
+}
+
+void LocalCompatibilityServerTest::routesAndDeduplicatesLiveGameCommands()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine engine;
+    jule::LocalCompatibilityServer server(engine, directory.path());
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray started = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/labirin/action",
+            R"({"action":"start","username":"owner","size":15})"));
+    QVERIFY(started.startsWith("HTTP/1.1 200 OK"));
+
+    const QVariantMap liveChat{
+        {"platform", "tiktok"},
+        {"eventId", "live-join-event"},
+        {"authorName", "Live Viewer"},
+        {"platformUserId", "stable-live-user"},
+        {"message", "!join"}
+    };
+    server.handleLiveBridgeEvent("chat", liveChat);
+    QCOMPARE(engine.players().count(), 1);
+    server.handleLiveBridgeEvent("chat", liveChat);
+    QCOMPARE(engine.players().count(), 1);
+}
+
+void LocalCompatibilityServerTest::reportsLiveSessionViewersAndEventParity()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::labirin::LabirinGameEngine engine;
+    jule::SettingsStore settingsStore(directory.filePath("settings.json"));
+    jule::AppSettings settings;
+    settings.singerSettings = {{"enabled", false}};
+    jule::LocalCompatibilityServer server(
+        engine,
+        directory.path(),
+        nullptr,
+        &settingsStore,
+        &settings);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    server.handleLiveBridgeEvent(
+        "live-session",
+        {{"platform", "youtube"}, {"videoId", "active-video"}});
+    server.handleLiveBridgeEvent(
+        "viewer-count",
+        {{"platform", "youtube"}, {"count", 117}});
+    const QVariantMap member{
+        {"platform", "youtube"},
+        {"eventId", "member-event"},
+        {"authorName", "Channel Member"},
+        {"platformUserId", "member-channel"},
+        {"tier", "Gold"}
+    };
+    server.handleLiveBridgeEvent("member", member);
+    server.handleLiveBridgeEvent(
+        "like",
+        {
+            {"platform", "tiktok"},
+            {"eventId", "like-event"},
+            {"authorName", "Live Liker"},
+            {"platformUserId", "live-liker"},
+            {"count", 8}
+        });
+    server.handleLiveBridgeEvent(
+        "share",
+        {
+            {"platform", "tiktok"},
+            {"eventId", "share-event"},
+            {"authorName", "Live Sharer"},
+            {"platformUserId", "live-sharer"}
+        });
+    server.handleLiveBridgeEvent("like", {
+        {"platform", "tiktok"},
+        {"eventId", "like-event"},
+        {"authorName", "Live Liker"},
+        {"platformUserId", "live-liker"},
+        {"count", 8}
+    });
+
+    const QByteArray stateResponse = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/live/state"));
+    QVERIFY(stateResponse.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject state =
+        QJsonDocument::fromJson(responseBody(stateResponse)).object();
+    QCOMPARE(state.value("sessionId").toString(), QString("active-video"));
+    QCOMPARE(state.value("viewerCount").toInt(), 117);
+    const QJsonObject counts = state.value("eventCounts").toObject();
+    QCOMPARE(counts.value("member").toInt(), 1);
+    QCOMPARE(counts.value("like").toInt(), 1);
+    QCOMPARE(counts.value("share").toInt(), 1);
+
+    const QByteArray recentResponse = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/chat/recent"));
+    const QJsonArray messages =
+        QJsonDocument::fromJson(responseBody(recentResponse)).object()
+            .value("messages").toArray();
+    QCOMPARE(messages.size(), 3);
+    QCOMPARE(messages.at(0).toObject().value("type").toString(),
+             QString("member"));
+    QCOMPARE(messages.at(0).toObject().value("memberTier").toString(),
+             QString("Gold"));
+    QCOMPARE(messages.at(1).toObject().value("likeCount").toInt(), 8);
+    QCOMPARE(messages.at(2).toObject().value("type").toString(),
+             QString("share"));
 }
 
 void LocalCompatibilityServerTest::servesMediaShareQueueActions()
@@ -927,24 +1126,65 @@ void LocalCompatibilityServerTest::ttsSubmitsCloudRewardsWithStableLiveIdentity(
             R"({"action":"start","theme":"makanan indonesia"})"));
     QVERIFY(started.startsWith("HTTP/1.1 200 OK"));
 
+    const QByteArray initialState = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/tts/state"));
+    QVERIFY(initialState.startsWith("HTTP/1.1 200 OK"));
+    const QJsonArray roundAnswers = QJsonDocument::fromJson(
+        responseBody(initialState)).object().value("answers").toArray();
+    QVERIFY(!roundAnswers.isEmpty());
+    const QString correctWord =
+        roundAnswers.first().toObject().value("answer").toString();
+    QVERIFY(!correctWord.isEmpty());
+
     QTest::ignoreMessage(
         QtWarningMsg,
         QRegularExpression(
             QStringLiteral("^TTS points reward native:tts:[0-9a-f]{64} failed: .*Sesi JULE Cloud.*$")));
+    const QByteArray chatBody = QJsonDocument(QJsonObject{
+        {"platform", "tiktok"},
+        {"authorName", "viewer"},
+        {"platformUserId", "tiktok-viewer-id"},
+        {"eventId", "tts-event-1"},
+        {"message", correctWord}
+    }).toJson(QJsonDocument::Compact);
     const QByteArray correctAnswer = sendRequest(
         server.port(),
         requestFor(
             server.port(),
             "POST",
             "/api/chat/simulate",
-            R"({"platform":"tiktok","authorName":"viewer","platformUserId":"tiktok-viewer-id","eventId":"tts-event-1","message":"SATE"})"));
+            chatBody));
     QVERIFY(correctAnswer.startsWith("HTTP/1.1 200 OK"));
     const QJsonObject payload =
         QJsonDocument::fromJson(responseBody(correctAnswer)).object();
-    QCOMPARE(payload.value("ttsAnswer").toObject()
-                 .value("answer").toString(),
-             QString("SATE"));
+    QVERIFY(!payload.contains("ttsAnswer"));
+    QCOMPARE(payload.value("ttsReward").toObject()
+                 .value("success").toBool(),
+             false);
     QVERIFY(!cloudClient.isBusy());
+
+    const QByteArray state = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/overlay"));
+    QVERIFY(state.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject overlay =
+        QJsonDocument::fromJson(responseBody(state)).object();
+    QCOMPARE(overlay.value("type").toString(), QString("tts_round"));
+    QVERIFY(overlay.value("leaderboard").toArray().isEmpty());
+
+    const QByteArray finalState = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/tts/state"));
+    QVERIFY(finalState.startsWith("HTTP/1.1 200 OK"));
+    const QJsonArray answers = QJsonDocument::fromJson(
+        responseBody(finalState)).object().value("answers").toArray();
+    const auto attemptedWord = std::find_if(
+        answers.cbegin(), answers.cend(), [&correctWord](const QJsonValue &entry) {
+            return entry.toObject().value("answer").toString() == correctWord;
+        });
+    QVERIFY(attemptedWord != answers.cend());
+    QVERIFY(!attemptedWord->toObject().value("solved").toBool());
 }
 
 void LocalCompatibilityServerTest::persistsTtsSettingsThroughCompatibilityApi()
@@ -1346,6 +1586,99 @@ void LocalCompatibilityServerTest::servesPersistentLabirinStats()
     const QJsonObject playerStats = statsPayload.value("stats").toObject();
     QCOMPARE(playerStats.value("gamesPlayed").toInt(), 1);
     QCOMPARE(playerStats.value("wins").toInt(), 1);
+}
+
+void LocalCompatibilityServerTest::persistsStoryAndInteractionWarFlows()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    jule::games::StoryStore storyStore(
+        directory.filePath("stories.json"));
+    jule::games::InteractionWarStore interactionStore(
+        directory.filePath("interaction-war.json"));
+    jule::labirin::LabirinGameEngine gameEngine;
+    jule::LocalCompatibilityServer server(gameEngine, directory.path());
+    server.setStoryStore(&storyStore);
+    server.setInteractionWarStore(&interactionStore);
+    QVERIFY2(server.listen(), qPrintable(server.errorString()));
+
+    const QByteArray savedStory = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/story/action",
+            R"({"action":"save","title":"Petualangan","genre":"Fantasi","text":"Kalimat pertama. Kalimat kedua!"})"));
+    QVERIFY(savedStory.startsWith("HTTP/1.1 200 OK"));
+    const QJsonObject savedPayload =
+        QJsonDocument::fromJson(responseBody(savedStory)).object();
+    const QString storyId = savedPayload.value("storyId").toString();
+    QVERIFY(!storyId.isEmpty());
+
+    const QByteArray listedStories = sendRequest(
+        server.port(),
+        requestFor(server.port(), "GET", "/api/story/stories"));
+    QVERIFY(listedStories.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(listedStories)).object()
+                 .value("stories").toArray().size(), 1);
+    const QByteArray loadedStory = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/story/action",
+            QJsonDocument(QJsonObject{
+                {"action", "load"},
+                {"storyId", storyId}
+            }).toJson(QJsonDocument::Compact)));
+    QVERIFY(loadedStory.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(loadedStory)).object()
+                 .value("state").toObject()
+                 .value("totalSentences").toInt(), 2);
+
+    const QByteArray settings = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/interaction-war/settings",
+            R"({"settings":{"itemCosts":{"sandal":0}}})"));
+    QVERIFY(settings.startsWith("HTTP/1.1 200 OK"));
+    const QByteArray actionBody = R"({"command":"!sandal @target","actor":"viewer","username":"viewer","platform":"simulasi","platformUserId":"viewer-id","eventId":"iw-event-1"})";
+    const QByteArray action = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(), "POST", "/api/interaction-war/action", actionBody));
+    QVERIFY(action.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(action)).object()
+                 .value("rewardConfirmed").toBool(), true);
+    const QByteArray duplicate = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(), "POST", "/api/interaction-war/action", actionBody));
+    QVERIFY(duplicate.startsWith("HTTP/1.1 409 Conflict"));
+    const QByteArray history = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(), "GET", "/api/interaction-war/history?limit=10"));
+    QVERIFY(history.startsWith("HTTP/1.1 200 OK"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(history)).object()
+                 .value("history").toArray().size(), 1);
+
+    const QByteArray paidWithoutCloud = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(),
+            "POST",
+            "/api/chat/simulate",
+            R"({"platform":"tiktok","authorName":"viewer","platformUserId":"viewer-live-id","eventId":"iw-live-1","message":"!tomat"})"));
+    QVERIFY(paidWithoutCloud.startsWith("HTTP/1.1 503 Service Unavailable"));
+    const QByteArray unchangedHistory = sendRequest(
+        server.port(),
+        requestFor(
+            server.port(), "GET", "/api/interaction-war/history?limit=10"));
+    QCOMPARE(QJsonDocument::fromJson(responseBody(unchangedHistory)).object()
+                 .value("history").toArray().size(), 1);
 }
 
 void LocalCompatibilityServerTest::servesSafeLocalConfiguration()

@@ -10,6 +10,7 @@ class VotingEngineTest final : public QObject
 private slots:
     void startRequiresTwoOptions();
     void votesCanBeChangedAndAreCountedOncePerUser();
+    void emitsOneIdempotentCloudRewardPerIdentity();
     void stopReportsTiesAndKeepsResultsVisible();
     void newSessionCancelsOldResultReset();
 };
@@ -42,6 +43,29 @@ void VotingEngineTest::votesCanBeChangedAndAreCountedOncePerUser()
     const QVariantMap tally = state.value("tally").toMap();
     QCOMPARE(tally.value("alpha").toInt(), 1);
     QCOMPARE(tally.value("beta").toInt(), 1);
+}
+
+void VotingEngineTest::emitsOneIdempotentCloudRewardPerIdentity()
+{
+    jule::games::VotingEngine engine;
+    QSignalSpy rewards(&engine, &jule::games::VotingEngine::pointReward);
+    QVERIFY(rewards.isValid());
+    QVERIFY(engine.start("alpha,beta").success);
+    const QVariantMap identity{
+        {"platform", "tiktok"},
+        {"platformUserId", "viewer-123"},
+        {"username", "viewer"},
+        {"displayName", "Viewer"}
+    };
+    QVERIFY(engine.castVote("viewer", "alpha", identity));
+    QVERIFY(engine.castVote("viewer", "beta", identity));
+    QCOMPARE(rewards.size(), 1);
+    const QVariantMap reward = rewards.first().first().toMap();
+    QCOMPARE(reward.value("amount").toInt(), 2);
+    QCOMPARE(reward.value("source").toString(), QString("vote"));
+    QVERIFY(!reward.value("idempotencyKey").toString().isEmpty());
+    QCOMPARE(reward.value("identity").toMap()
+                 .value("platformUserId").toString(), QString("viewer-123"));
 }
 
 void VotingEngineTest::stopReportsTiesAndKeepsResultsVisible()

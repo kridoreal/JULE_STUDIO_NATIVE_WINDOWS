@@ -5,6 +5,7 @@
 #include <QPair>
 #include <QQueue>
 #include <QSet>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -34,7 +35,9 @@ public:
     SingerOperation skipCurrent();
     SingerOperation pause();
     SingerOperation resume();
+    SingerOperation configureSettings(const QVariantMap &settings);
     QVariantMap publicState() const;
+    QVariantMap settings() const;
     void completeCurrent();
     void handleLiveEvent(const QString &type, const QVariantMap &payload);
 
@@ -56,9 +59,22 @@ private:
     QSet<QString> recentEventIds_;
     QQueue<QString> recentEventOrder_;
     QHash<QString, QPair<QString, qint64>> recentComments_;
+    QStringList blockedWords_;
     int pendingLikes_ = 0;
+    int maximumCommentLength_ = 60;
+    int minimumGiftCoins_ = 1;
+    int likeBatchThreshold_ = 50;
+    int likeBatchMinimum_ = 15;
+    int likeCooldownMs_ = 12000;
     qint64 lastLikeSpokenAt_ = 0;
     bool enabled_ = true;
+    bool chatEnabled_ = true;
+    bool giftsEnabled_ = true;
+    bool followsEnabled_ = true;
+    bool subscribersEnabled_ = true;
+    bool sharesEnabled_ = true;
+    bool likesEnabled_ = true;
+    bool badWordFilterEnabled_ = true;
     bool paused_ = false;
 };
 

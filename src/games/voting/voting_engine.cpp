@@ -1,6 +1,8 @@
 #include "voting_engine.h"
 
+#include <QCryptographicHash>
 #include <QRegularExpression>
+#include <QUuid>
 #include <QVector>
 
 namespace jule::games {
@@ -34,13 +36,17 @@ VotingResult VotingEngine::start(const QString &rawOptions)
     options_ = options;
     winners_.clear();
     votes_.clear();
+    sessionId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     showingFinalResult_ = false;
     active_ = true;
     publishState();
     return {true, {}, options_};
 }
 
-bool VotingEngine::castVote(const QString &userName, const QString &message)
+bool VotingEngine::castVote(
+    const QString &userName,
+    const QString &message,
+    const QVariantMap &identity)
 {
     if (!active_ || userName.trimmed().isEmpty()) {
         return false;
@@ -70,8 +76,34 @@ bool VotingEngine::castVote(const QString &userName, const QString &message)
         return false;
     }
 
-    votes_.insert(userName, matchedIndex);
+    const QString platform = identity.value("platform").toString().trimmed().toLower();
+    const QString platformUserId =
+        identity.value("platformUserId").toString().trimmed();
+    const QString voterKey = !platform.isEmpty() && !platformUserId.isEmpty()
+        ? platform + QLatin1Char(':') + platformUserId.toCaseFolded()
+        : userName.trimmed().toCaseFolded();
+    const bool firstVote = !votes_.contains(voterKey);
+    votes_.insert(voterKey, matchedIndex);
     publishState();
+    if (firstVote && !platform.isEmpty() && !platformUserId.isEmpty() &&
+        !identity.value("username").toString().trimmed().isEmpty()) {
+        const QByteArray idempotencyMaterial = QStringList{
+            sessionId_, platform, platformUserId
+        }.join(QLatin1Char('\n')).toUtf8();
+        const QString idempotencyKey =
+            QStringLiteral("native:vote:%1").arg(QString::fromLatin1(
+                QCryptographicHash::hash(
+                    idempotencyMaterial, QCryptographicHash::Sha256).toHex()));
+        emit pointReward({
+            {"identity", identity},
+            {"amount", 2},
+            {"source", "vote"},
+            {"description", QStringLiteral("Partisipasi voting \"%1\"")
+                                .arg(options_.at(matchedIndex))},
+            {"eventId", idempotencyKey},
+            {"idempotencyKey", idempotencyKey}
+        });
+    }
     return true;
 }
 
@@ -134,6 +166,11 @@ bool VotingEngine::isActive() const
 bool VotingEngine::isShowingFinalResult() const
 {
     return showingFinalResult_;
+}
+
+QString VotingEngine::sessionId() const
+{
+    return sessionId_;
 }
 
 QVariantMap VotingEngine::publicState() const

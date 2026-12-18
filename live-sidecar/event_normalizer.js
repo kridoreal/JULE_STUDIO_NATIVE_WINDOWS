@@ -13,6 +13,28 @@ function youtubeText(value) {
     "";
 }
 
+function normalizeTikTokViewerCount(data, depth = 0) {
+  if (!data || typeof data !== "object" || depth > 3) return null;
+  for (const value of [
+    data?.viewerCount,
+    data?.userCount,
+    data?.totalUser,
+    data?.roomUserCount,
+    data?.user_count,
+    data?.viewer_count,
+    data?.total_user,
+    data?.room_user_count
+  ]) {
+    const count = Number(value);
+    if (Number.isSafeInteger(count) && count >= 0) return count;
+  }
+  for (const key of ["data", "roomUser", "roomInfo"]) {
+    const count = normalizeTikTokViewerCount(data[key], depth + 1);
+    if (count !== null) return count;
+  }
+  return null;
+}
+
 function normalizeTikTokEvent(type, data) {
   if (!data || typeof data !== "object") return null;
   const user = data.user || data.author || {};
@@ -77,6 +99,7 @@ function normalizeYouTubeItem(item) {
 
   const paid = item?.liveChatPaidMessageRenderer;
   if (paid) {
+    const purchaseAmount = youtubeText(paid.purchaseAmountText);
     events.push({
       type: "gift",
       payload: {
@@ -87,9 +110,10 @@ function normalizeYouTubeItem(item) {
           youtubeText(paid.authorName)
         ),
         authorName: firstString(youtubeText(paid.authorName), "Viewer"),
+        giftType: "superchat",
         giftName: "Super Chat",
-        purchaseAmount: youtubeText(paid.purchaseAmountText),
-        coinValue: youtubeText(paid.purchaseAmountText),
+        amount: purchaseAmount,
+        purchaseAmount,
         repeatCount: 1
       }
     });
@@ -97,6 +121,7 @@ function normalizeYouTubeItem(item) {
 
   const sticker = item?.liveChatPaidStickerRenderer;
   if (sticker) {
+    const purchaseAmount = youtubeText(sticker.purchaseAmountText);
     events.push({
       type: "gift",
       payload: {
@@ -107,9 +132,10 @@ function normalizeYouTubeItem(item) {
           youtubeText(sticker.authorName)
         ),
         authorName: firstString(youtubeText(sticker.authorName), "Viewer"),
+        giftType: "superchat",
         giftName: "Super Sticker",
-        purchaseAmount: youtubeText(sticker.purchaseAmountText),
-        coinValue: youtubeText(sticker.purchaseAmountText),
+        amount: purchaseAmount,
+        purchaseAmount,
         repeatCount: 1
       }
     });
@@ -135,4 +161,8 @@ function normalizeYouTubeItem(item) {
   return events;
 }
 
-module.exports = { normalizeTikTokEvent, normalizeYouTubeItem };
+module.exports = {
+  normalizeTikTokEvent,
+  normalizeTikTokViewerCount,
+  normalizeYouTubeItem
+};

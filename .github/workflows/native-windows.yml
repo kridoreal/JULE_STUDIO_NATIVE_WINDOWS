@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - "CMakeLists.txt"
+      - "package.json"
+      - "package-lock.json"
       - "README.md"
       - "MIGRATION_PLAN.md"
       - ".gitignore"
@@ -12,10 +14,15 @@ on:
       - "live-sidecar/**"
       - "speech-sidecar/**"
       - "resources/overlay/**"
+      - "installer/**"
+      - "licenses/**"
+      - "scripts/**"
       - ".github/workflows/native-windows.yml"
   pull_request:
     paths:
       - "CMakeLists.txt"
+      - "package.json"
+      - "package-lock.json"
       - "README.md"
       - "MIGRATION_PLAN.md"
       - ".gitignore"
@@ -24,14 +31,21 @@ on:
       - "live-sidecar/**"
       - "speech-sidecar/**"
       - "resources/overlay/**"
+      - "installer/**"
+      - "licenses/**"
+      - "scripts/**"
       - ".github/workflows/native-windows.yml"
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 jobs:
   build:
+    outputs:
+      signed_release: ${{ steps.release_signing.outputs.available }}
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -55,10 +69,21 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Check live sidecar syntax
+        shell: pwsh
         run: |
-          node --check live-sidecar/live_bridge.js
-          node --check speech-sidecar/deepgram_relay.js
-          node --test live-sidecar/event_normalizer.test.js
+          $sidecarFiles = @(Get-ChildItem -LiteralPath live-sidecar,speech-sidecar -Filter "*.js" -File -Recurse |
+            Sort-Object FullName)
+          foreach ($script in $sidecarFiles) {
+            & node --check $script.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $testFiles = @($sidecarFiles |
+            Where-Object { $_.Name -like "*.test.js" } |
+            Sort-Object Name |
+            ForEach-Object { $_.FullName })
+          if ($testFiles.Count -eq 0) { throw "No sidecar Node tests were found." }
+          & node --test @testFiles
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DBUILD_TESTING=ON
@@ -105,6 +130,11 @@ jobs:
             Write-Host "HostedCloudClientTests exit code: $LASTEXITCODE"
             if (Test-Path hosted-cloud-client-test-output.txt) {
               Get-Content hosted-cloud-client-test-output.txt
+            }
+            & build\Release\LiveBridgeManagerTests.exe -v2 -o live-bridge-manager-test-output.txt,txt
+            Write-Host "LiveBridgeManagerTests exit code: $LASTEXITCODE"
+            if (Test-Path live-bridge-manager-test-output.txt) {
+              Get-Content live-bridge-manager-test-output.txt
             }
             & build\Release\SiapaEngineTests.exe -v2 -o siapa-test-output.txt,txt
             Write-Host "SiapaEngineTests exit code: $LASTEXITCODE"
@@ -159,13 +189,354 @@ jobs:
             build/Testing/**/*
           if-no-files-found: ignore
 
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Stage application
         run: |
-          cmake --install build --config Release --prefix package
-          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --compiler-runtime --dir package package\JuleStudioNative.exe
+          cmake --install build --config Release --prefix package\app
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --compiler-runtime --dir package\app package\app\JuleStudioNative.exe
+          $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path -LiteralPath $vsWhere)) { throw "Visual Studio locator was not found." }
+          $crtCandidates = @()
+          $vsInstallPaths = & $vsWhere -all -products '*' -property installationPath
+          foreach ($vsInstallPath in $vsInstallPaths) {
+            $redistRoot = Join-Path $vsInstallPath.Trim() "VC\Redist\MSVC"
+            if (-not (Test-Path -LiteralPath $redistRoot)) { continue }
+            foreach ($redistVersion in (Get-ChildItem -LiteralPath $redistRoot -Directory |
+                Where-Object { $_.Name -match '^\d+(\.\d+)+$' })) {
+              $candidate = Join-Path $redistVersion.FullName "x64\Microsoft.VC143.CRT"
+              if (Test-Path -LiteralPath $candidate) {
+                $crtCandidates += [PSCustomObject]@{
+                  Version = [version]$redistVersion.Name
+                  Path = $candidate
+                }
+              }
+            }
+          }
+          $crtDirectory = $crtCandidates |
+            Sort-Object Version -Descending |
+            Select-Object -First 1 -ExpandProperty Path
+          if (-not $crtDirectory) { throw "The x64 MSVC v143 runtime redistribution files were not found." }
+          Copy-Item -Path (Join-Path $crtDirectory "*") -Destination package\app -Force
+          Remove-Item -LiteralPath package\app\vc_redist.x64.exe -Force -ErrorAction SilentlyContinue
+          $nodePath = (Get-Command node.exe).Source
+          Copy-Item -LiteralPath $nodePath -Destination package\app\node.exe
+          $licenseDirectory = Join-Path (Resolve-Path package\app).Path "licenses"
+          New-Item -ItemType Directory -Force $licenseDirectory | Out-Null
+          $nodeVersion = (& node --version).Trim()
+          $nodeLicense = Join-Path (Split-Path -Parent $nodePath) "LICENSE"
+          if (-not (Test-Path -LiteralPath $nodeLicense)) {
+            $nodeLicense = Join-Path $env:RUNNER_TEMP "node-$nodeVersion-LICENSE.txt"
+            Invoke-WebRequest `
+              -Uri "https://raw.githubusercontent.com/nodejs/node/$nodeVersion/LICENSE" `
+              -OutFile $nodeLicense
+          }
+          if (-not (Test-Path -LiteralPath $nodeLicense) -or
+              (Get-Item -LiteralPath $nodeLicense).Length -eq 0) {
+            throw "The license text for Node.js $nodeVersion was not found."
+          }
+          Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $licenseDirectory "Node-LICENSE.txt")
+          $qtSbomDirectory = Join-Path $env:QT_ROOT_DIR "sbom"
+          $qtSbomDestination = Join-Path $licenseDirectory "qt"
+          New-Item -ItemType Directory -Force $qtSbomDestination | Out-Null
+          foreach ($qtSbomName in @("qtbase-6.8.3.spdx.json", "qtmultimedia-6.8.3.spdx.json")) {
+            $qtSbom = Join-Path $qtSbomDirectory $qtSbomName
+            if (-not (Test-Path -LiteralPath $qtSbom)) {
+              throw "Qt runtime SBOM is missing: $qtSbomName"
+            }
+            Copy-Item -LiteralPath $qtSbom -Destination $qtSbomDestination
+          }
+          & node scripts\generate-third-party-notices.js package\app\THIRD_PARTY_NOTICES.txt
+          if ($LASTEXITCODE -ne 0) { throw "Third-party notice generation failed." }
+
+      - name: Determine package version
+        shell: pwsh
+        run: |
+          $project = Get-Content CMakeLists.txt -Raw
+          if ($project -notmatch 'project\(JuleStudioNative VERSION ([0-9]+\.[0-9]+\.[0-9]+)') {
+            throw "Could not read the native application version from CMakeLists.txt."
+          }
+          $version = $Matches[1]
+          Add-Content -Path $env:GITHUB_ENV -Value "JULE_APP_VERSION=$version"
+
+      - name: Check signed release eligibility
+        id: release_signing
+        if: github.event_name == 'release'
+        env:
+          WINDOWS_SIGNING_CERT_BASE64: ${{ secrets.WINDOWS_SIGNING_CERT_BASE64 }}
+          WINDOWS_SIGNING_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+        shell: pwsh
+        run: |
+          $eligible = $true
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_CERT_BASE64) -or
+              [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_CERT_PASSWORD)) {
+            Write-Host "::warning::Signed publishing is skipped because signing secrets are unavailable."
+            $eligible = $false
+          }
+          $project = Get-Content CMakeLists.txt -Raw
+          if ($project -notmatch 'project\(JuleStudioNative VERSION ([0-9]+\.[0-9]+\.[0-9]+)') {
+            throw "Could not read the native application version from CMakeLists.txt."
+          }
+          if ($env:GITHUB_REF_NAME -ne "v$($Matches[1])") {
+            Write-Host "::warning::Signed publishing is skipped because the release tag does not match CMake version v$($Matches[1])."
+            $eligible = $false
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "available=$($eligible.ToString().ToLowerInvariant())"
+
+      - name: Sign application executable
+        if: github.event_name == 'release' && steps.release_signing.outputs.available == 'true'
+        env:
+          WINDOWS_SIGNING_CERT_BASE64: ${{ secrets.WINDOWS_SIGNING_CERT_BASE64 }}
+          WINDOWS_SIGNING_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+        shell: pwsh
+        run: |
+          $certificatePath = Join-Path $env:RUNNER_TEMP "jule-release-signing.pfx"
+          try {
+            [IO.File]::WriteAllBytes(
+              $certificatePath,
+              [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERT_BASE64))
+            $signTool = Get-Command signtool.exe -ErrorAction SilentlyContinue
+            $signToolPath = $null
+            if (-not $signTool) {
+              $sdkTools = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+                Sort-Object FullName
+              if ($sdkTools) { $signToolPath = $sdkTools[-1].FullName }
+            } else {
+              $signToolPath = $signTool.Source
+            }
+            if (-not $signToolPath) { throw "Windows SDK signtool.exe was not found." }
+            & $signToolPath sign /fd SHA256 /f $certificatePath /p $env:WINDOWS_SIGNING_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 package\app\JuleStudioNative.exe
+            if ($LASTEXITCODE -ne 0) { throw "Signing the application executable failed." }
+            & $signToolPath verify /pa package\app\JuleStudioNative.exe
+            if ($LASTEXITCODE -ne 0) { throw "Application signature verification failed." }
+          }
+          finally {
+            if (Test-Path -LiteralPath $certificatePath) {
+              Remove-Item -LiteralPath $certificatePath -Force
+            }
+          }
+
+      - name: Build portable archive and installer
+        shell: pwsh
+        run: |
+          $version = $env:JULE_APP_VERSION
+          if ([string]::IsNullOrWhiteSpace($version)) { throw "The package version was not set." }
+          $portablePath = Join-Path $env:RUNNER_TEMP "JULE-STUDIO-Native-Windows-$version-Portable.zip"
+          Compress-Archive -Path package\app\* -DestinationPath $portablePath -CompressionLevel Optimal
+          Move-Item -LiteralPath $portablePath -Destination package
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead("package\JULE-STUDIO-Native-Windows-$version-Portable.zip")
+          try {
+            $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
+            foreach ($required in @(
+              "JuleStudioNative.exe",
+              "node.exe",
+              "vcruntime140.dll",
+              "vcruntime140_1.dll",
+              "msvcp140.dll",
+              "Qt6Core.dll",
+              "Qt6Network.dll",
+              "Qt6Widgets.dll",
+              "Qt6Multimedia.dll",
+              "platforms/qwindows.dll",
+              "live-sidecar/live_bridge.js",
+              "speech-sidecar/deepgram_relay.js",
+              "THIRD_PARTY_NOTICES.txt",
+              "licenses/Node-LICENSE.txt",
+              "licenses/qt/Qt-LGPL-3.0-only.txt",
+              "licenses/qt/qtbase-6.8.3.spdx.json",
+              "licenses/qt/qtmultimedia-6.8.3.spdx.json",
+              "licenses/npm/@bufbuild/protobuf@2.17.0/LICENSE-APACHE-2.0.txt",
+              "licenses/npm/@bufbuild/protobuf@2.17.0/LICENSE-BSD-3-Clause.txt",
+              "licenses/npm/agent-base@6.0.2/LICENSE.txt",
+              "licenses/npm/https-proxy-agent@5.0.1/LICENSE.txt",
+              "node_modules/tiktok-live-connector/LICENSE",
+              "node_modules/tiktok-live-proto/LICENSE",
+              "node_modules/axios/package.json",
+              "node_modules/tiktok-live-connector/package.json",
+              "node_modules/ws/package.json"
+            )) {
+              if ($entries -notcontains $required) { throw "Portable archive is missing $required." }
+            }
+            if ($entries -match '\.test\.js$') { throw "Portable archive contains sidecar tests." }
+          }
+          finally {
+            $archive.Dispose()
+          }
+          $innoSetupInstaller = Join-Path $env:RUNNER_TEMP "innosetup-6.7.3.exe"
+          Invoke-WebRequest `
+            -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe" `
+            -OutFile $innoSetupInstaller
+          $expectedHash = "9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732"
+          $actualHash = (Get-FileHash -LiteralPath $innoSetupInstaller -Algorithm SHA256).Hash
+          if ($actualHash -ne $expectedHash) { throw "Inno Setup installer SHA-256 validation failed." }
+          $innoSetupDirectory = Join-Path $env:RUNNER_TEMP "Inno Setup 6"
+          $innoInstall = Start-Process -FilePath $innoSetupInstaller -ArgumentList @(
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/SP-",
+            "/DIR=`"$innoSetupDirectory`""
+          ) -Wait -PassThru
+          if ($innoInstall.ExitCode -ne 0) { throw "Inno Setup installation failed." }
+          $compilerPath = Join-Path $innoSetupDirectory "ISCC.exe"
+          if (-not (Test-Path -LiteralPath $compilerPath)) { throw "Inno Setup compiler ISCC.exe was not found." }
+          & $compilerPath "/DAppVersion=$version" installer\JuleStudioNative.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
+          $setupPath = "package\JULE-STUDIO-Native-Windows-$version-Setup.exe"
+          if (-not (Test-Path -LiteralPath $setupPath)) { throw "Installer output was not created." }
+
+      - name: Sign installer
+        if: github.event_name == 'release' && steps.release_signing.outputs.available == 'true'
+        env:
+          WINDOWS_SIGNING_CERT_BASE64: ${{ secrets.WINDOWS_SIGNING_CERT_BASE64 }}
+          WINDOWS_SIGNING_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+        shell: pwsh
+        run: |
+          $certificatePath = Join-Path $env:RUNNER_TEMP "jule-release-signing.pfx"
+          try {
+            [IO.File]::WriteAllBytes(
+              $certificatePath,
+              [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERT_BASE64))
+            $signTool = Get-Command signtool.exe -ErrorAction SilentlyContinue
+            $signToolPath = $null
+            if (-not $signTool) {
+              $sdkTools = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+                Sort-Object FullName
+              if ($sdkTools) { $signToolPath = $sdkTools[-1].FullName }
+            } else {
+              $signToolPath = $signTool.Source
+            }
+            if (-not $signToolPath) { throw "Windows SDK signtool.exe was not found." }
+            $version = $env:JULE_APP_VERSION
+            $setupPath = "package\JULE-STUDIO-Native-Windows-$version-Setup.exe"
+            & $signToolPath sign /fd SHA256 /f $certificatePath /p $env:WINDOWS_SIGNING_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $setupPath
+            if ($LASTEXITCODE -ne 0) { throw "Signing the installer failed." }
+            & $signToolPath verify /pa $setupPath
+            if ($LASTEXITCODE -ne 0) { throw "Installer signature verification failed." }
+          }
+          finally {
+            if (Test-Path -LiteralPath $certificatePath) {
+              Remove-Item -LiteralPath $certificatePath -Force
+            }
+          }
+
+      - name: Verify install and uninstall preserve user data
+        shell: pwsh
+        run: |
+          $installDirectory = Join-Path $env:RUNNER_TEMP "jule-installer-smoke"
+          $dataDirectory = Join-Path $env:RUNNER_TEMP "jule-user-data-smoke"
+          $retentionMarker = Join-Path $dataDirectory "retention-smoke-test.txt"
+          $version = $env:JULE_APP_VERSION
+          $setupPath = (Resolve-Path "package\JULE-STUDIO-Native-Windows-$version-Setup.exe").Path
+          & $setupPath /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$installDirectory"
+          if ($LASTEXITCODE -ne 0) { throw "Silent installer smoke test failed." }
+          if (-not (Test-Path -LiteralPath (Join-Path $installDirectory "JuleStudioNative.exe"))) {
+            throw "Installed executable is missing."
+          }
+          foreach ($required in @(
+            "node.exe",
+            "vcruntime140.dll",
+            "vcruntime140_1.dll",
+            "msvcp140.dll",
+            "Qt6Core.dll",
+            "Qt6Network.dll",
+            "Qt6Widgets.dll",
+            "Qt6Multimedia.dll",
+            "platforms\qwindows.dll",
+            "live-sidecar\live_bridge.js",
+            "speech-sidecar\deepgram_relay.js",
+            "THIRD_PARTY_NOTICES.txt",
+            "licenses\Node-LICENSE.txt",
+            "licenses\qt\Qt-LGPL-3.0-only.txt",
+            "licenses\qt\qtbase-6.8.3.spdx.json",
+            "licenses\qt\qtmultimedia-6.8.3.spdx.json",
+            "licenses\npm\@bufbuild\protobuf@2.17.0\LICENSE-APACHE-2.0.txt",
+            "licenses\npm\@bufbuild\protobuf@2.17.0\LICENSE-BSD-3-Clause.txt",
+            "licenses\npm\agent-base@6.0.2\LICENSE.txt",
+            "licenses\npm\https-proxy-agent@5.0.1\LICENSE.txt",
+            "node_modules\tiktok-live-connector\LICENSE",
+            "node_modules\tiktok-live-proto\LICENSE",
+            "node_modules\axios\package.json",
+            "node_modules\tiktok-live-connector\package.json",
+            "node_modules\ws\package.json"
+          )) {
+            if (-not (Test-Path -LiteralPath (Join-Path $installDirectory $required))) {
+              throw "Installed package is missing $required."
+            }
+          }
+          $env:JULE_TEST_APP_DATA_DIR = $dataDirectory
+          $app = Start-Process -FilePath (Join-Path $installDirectory "JuleStudioNative.exe") -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(20)
+            while (-not (Test-Path -LiteralPath (Join-Path $dataDirectory "diagnostics")) -and
+                   (Get-Date) -lt $deadline -and -not $app.HasExited) {
+              Start-Sleep -Milliseconds 250
+              $app.Refresh()
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $dataDirectory "diagnostics"))) {
+              throw "Installed application did not initialize its user-data directory."
+            }
+          }
+          finally {
+            $app.Refresh()
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+          }
+          Remove-Item Env:JULE_TEST_APP_DATA_DIR -ErrorAction SilentlyContinue
+          Set-Content -LiteralPath $retentionMarker -Value "preserve"
+          $uninstaller = Join-Path $installDirectory "unins000.exe"
+          & $uninstaller /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          if ($LASTEXITCODE -ne 0) { throw "Silent uninstaller smoke test failed." }
+          $uninstallDeadline = (Get-Date).AddSeconds(10)
+          while ((Test-Path -LiteralPath (Join-Path $installDirectory "JuleStudioNative.exe")) -and
+                 (Get-Date) -lt $uninstallDeadline) {
+            Start-Sleep -Milliseconds 250
+          }
+          if (Test-Path -LiteralPath (Join-Path $installDirectory "JuleStudioNative.exe")) {
+            throw "Uninstaller left application files behind."
+          }
+          if (-not (Test-Path -LiteralPath $retentionMarker)) {
+            throw "Uninstall removed application data."
+          }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: JULE-STUDIO-Native-Windows-0.0.1
-          path: package/
+          name: JULE-STUDIO-Native-Windows-${{ github.run_number }}
+          path: |
+            package/*-Portable.zip
+            package/*-Setup.exe
           if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'release' && needs.build.outputs.signed_release == 'true'
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: JULE-STUDIO-Native-Windows-${{ github.run_number }}
+          path: release-assets
+
+      - name: Attach signed packages to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $assets = @(Get-ChildItem -LiteralPath release-assets -File)
+          if ($assets.Count -ne 2) {
+            throw "Expected exactly one portable ZIP and one setup executable."
+          }
+          $portable = @($assets | Where-Object { $_.Name -match '-Portable\.zip$' })
+          $setup = @($assets | Where-Object { $_.Name -match '-Setup\.exe$' })
+          if ($portable.Count -ne 1 -or $setup.Count -ne 1) {
+            throw "Release assets do not match the expected package types."
+          }
+          $arguments = @("release", "upload", $env:GITHUB_REF_NAME) +
+            @($assets | ForEach-Object { $_.FullName }) +
+            @("--clobber")
+          & gh @arguments
+          if ($LASTEXITCODE -ne 0) { throw "GitHub release asset upload failed." }
